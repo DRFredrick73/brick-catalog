@@ -1,0 +1,4 @@
+.DS_Store
+*.swiftpm/.swiftpm/
+*.swiftpm/.build/
+Secrets.swift
