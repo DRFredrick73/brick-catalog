@@ -82,6 +82,19 @@ var Rebrickable = (function () {
     return j.part_img_url || "";
   }
 
+  // GET /lego/parts/{part_num}/colors/ : every color Rebrickable knows the part in,
+  // each with its picture. Returns [{ colorID, imageURL }].
+  async function getPartColors(partNumber, apiKey, fetchImpl) {
+    var next = BASE + "parts/" + encodeURIComponent(partNumber) + "/colors/?page_size=1000";
+    var out = [];
+    for (var pages = 0; next && pages < 10; pages++) {
+      var page = await get(next, apiKey, "Rebrickable has no part " + partNumber + ".", fetchImpl);
+      page.results.forEach(function (r) { out.push({ colorID: r.color_id, imageURL: r.part_img_url || "" }); });
+      next = page.next;
+    }
+    return out;
+  }
+
   // GET /lego/colors/, every page. About 270 colors.
   async function getColors(apiKey, fetchImpl) {
     var next = BASE + "colors/?page_size=1000";
@@ -161,6 +174,7 @@ var Rebrickable = (function () {
     getSet: getSet,
     getPart: getPart,
     getPartColorImage: getPartColorImage,
+    getPartColors: getPartColors,
     getColors: getColors,
     getSetParts: getSetParts,
     consolidate: consolidate

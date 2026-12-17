@@ -201,8 +201,9 @@
       '<form id="part-form" class="grid2">' +
       '<label>Part number<input id="f-number" value="' + esc(v.partNumber) + '" placeholder="for example 3001" autocomplete="off" spellcheck="false"></label>' +
       '<label><span>Color <span id="f-swatch"></span></span><input id="f-color" list="color-list" autocomplete="off" value="' +
-        esc(v.colorName === "Unknown" && !h ? "" : v.colorName) + '" placeholder="for example Red"></label>' +
+        esc(v.colorName === "Unknown" ? "" : v.colorName) + '" placeholder="Pick from the list"></label>' +
       '<datalist id="color-list"></datalist>' +
+      '<p class="muted small" id="f-color-hint" style="grid-column:1/-1;margin:0"></p>' +
       '<p class="muted small" id="f-status" role="status" style="grid-column:1/-1;margin:0">' +
         (h ? "" : "Type the part number and the name and picture fill in.") + "</p>" +
       '<label style="grid-column:1/-1">Name<input id="f-name" value="' + esc(v.partName) + '" placeholder="for example Brick 2 x 4"></label>' +
@@ -242,13 +243,15 @@
           if (!n) { status(""); return; }
           var same = Store.data.holdings.filter(function (x) { return x.partNumber.toLowerCase() === n.toLowerCase() && x !== h; });
           var known = same.find(function (x) { return x.imageURL; }) || same[0];
-          if (known) { fill(known.partName, known.imageURL, "✓ " + known.partName + " (from your collection)"); colorImage(); return; }
+          if (known) { fill(known.partName, known.imageURL, "✓ " + known.partName + " (from your collection)"); fetchPartColors(n); colorImage(); return; }
+          partColors = null; setColorOptions();
           var key = Store.getSetting("apiKey", "");
           if (!key) { showImage(""); status("Add your Rebrickable API key in Settings to fill this in automatically."); return; }
           status("Looking up " + n + "…");
           Rebrickable.getPart(n, key).then(function (p) {
             if (numberEl.value.trim().toLowerCase() !== n.toLowerCase()) return; // typed something else meanwhile
             fill(p.name, p.imageURL, "✓ " + p.name + " (from Rebrickable)");
+            fetchPartColors(n);
             colorImage();
           }).catch(function (err) {
             if (numberEl.value.trim().toLowerCase() !== n.toLowerCase()) return;
@@ -256,6 +259,27 @@
             status(err.message, err.code !== "notFound");
           });
         }
+        // The colors the typed part comes in, so the color list only offers those.
+        var partColors = null;       // [{ colorID, imageURL }] or null when not known
+        function fetchPartColors(n) {
+          var key = Store.getSetting("apiKey", "");
+          if (!key || !n) return;
+          Rebrickable.getPartColors(n, key).then(function (list) {
+            if (numberEl.value.trim().toLowerCase() !== n.toLowerCase()) return;
+            partColors = list.length ? list : null;
+            setColorOptions();
+          }).catch(function () { /* keep the full color list */ });
+        }
+        function setColorOptions() {
+          var ids = {};
+          (partColors || []).forEach(function (pc) { ids[pc.colorID] = true; });
+          var shown = partColors ? colors.filter(function (c) { return ids[c.id]; }) : colors;
+          $("#color-list", root).innerHTML = shown.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join("");
+          $("#f-color-hint", root).textContent = partColors
+            ? "This part comes in " + shown.length + (shown.length === 1 ? " color" : " colors") + ". Leave the color blank if you don't know it."
+            : colors.length ? "Pick one of Rebrickable's colors, or leave it blank if you don't know it." : "";
+        }
+
         // Part number + color -> the picture of the part in that color.
         // Parts imported from sets already have one, so they start as "looked up".
         var lastColorKey = h && h.source !== "loose" ? h.partNumber.toLowerCase() + "|" + h.colorID : null;
@@ -276,7 +300,8 @@
           if (owned) { showImage(owned.imageURL); return; }
           var key = Store.getSetting("apiKey", "");
           if (!key) return;
-          Rebrickable.getPartColorImage(n, c.id, key).then(function (url) {
+          var listed = (partColors || []).find(function (pc) { return pc.colorID === c.id && pc.imageURL; });
+          (listed ? Promise.resolve(listed.imageURL) : Rebrickable.getPartColorImage(n, c.id, key)).then(function (url) {
             if (!current() || !url) return;
             showImage(url);
             // Opening an existing part with nothing changed: save the better picture right away.
@@ -297,11 +322,12 @@
 
         loadColors().then(function (list) {
           colors = list.sort(byName);
-          $("#color-list", root).innerHTML = colors.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join("");
+          setColorOptions();
           drawSwatch();
           colorImage(); // fixes the picture of a part added before this existed
         });
         drawSwatch();
+        if (v.partNumber) fetchPartColors(v.partNumber);
 
         on($("#f-cancel", root), "click", closeDialog);
         on($("#f-delete", root), "click", function (e) {
@@ -326,10 +352,18 @@
             locationID: $("#f-loc", root).value || null,
             notes: $("#f-notes", root).value
           };
-          // Match the typed color to a Rebrickable color, so it gets an id and a swatch.
-          var match = findColor(colors, fields.colorName);
-          if (match) { fields.colorName = match.name; fields.colorID = match.id; fields.colorRGB = match.rgb; }
-          else if (!(h && fields.colorName === h.colorName)) { fields.colorID = -1; fields.colorRGB = ""; }
+          // Only Rebrickable's colors are allowed (or blank for Unknown), so every color has an id and a swatch.
+          var match = findColor(colors, color);
+          var keepImported = h && h.colorID >= 0 && color === h.colorName;
+          if (!color) { fields.colorName = "Unknown"; fields.colorID = -1; fields.colorRGB = ""; }
+          else if (match) { fields.colorName = match.name; fields.colorID = match.id; fields.colorRGB = match.rgb; }
+          else if (!keepImported) {
+            showErr(colors.length
+              ? "“" + color + "” isn't one of Rebrickable's colors. Pick one from the list, or leave it blank if you don't know it."
+              : "Couldn't load Rebrickable's colors. Check the API key in Settings, or leave the color blank for now.");
+            colorEl.focus();
+            return;
+          }
           if (h) {
             Store.updateHolding(h.id, fields);
           } else {
