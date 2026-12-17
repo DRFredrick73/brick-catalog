@@ -63,17 +63,31 @@ struct HoldingRow: View {
     let holding: Holding
 
     var body: some View {
-        HStack {
+        HStack(spacing: 12) {
+            if !holding.imageURL.isEmpty {
+                RemoteImage(url: holding.imageURL)
+                    .frame(width: 44, height: 44)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(holding.partName).font(.headline)
-                Text("\(holding.partNumber) · \(holding.colorName)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if let location = holding.location {
-                    Label(location.name, systemImage: "archivebox")
-                        .font(.caption)
+                HStack(spacing: 6) {
+                    if !holding.colorRGB.isEmpty {
+                        ColorSwatch(rgb: holding.colorRGB)
+                    }
+                    Text("\(holding.partNumber) · \(holding.colorName)")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                HStack(spacing: 12) {
+                    if let location = holding.location {
+                        Label(location.name, systemImage: "archivebox")
+                    }
+                    if holding.source != "loose" {
+                        Label(holding.source, systemImage: "shippingbox")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             Spacer()
             Text(holding.isEstimate ? "~\(holding.quantity)" : "\(holding.quantity)")

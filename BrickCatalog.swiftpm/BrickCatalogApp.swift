@@ -7,6 +7,6 @@ struct BrickCatalogApp: App {
         WindowGroup {
             ContentView()
         }
-        .modelContainer(for: [Holding.self, StorageLocation.self])
+        .modelContainer(for: [Holding.self, StorageLocation.self, LegoSet.self])
     }
 }

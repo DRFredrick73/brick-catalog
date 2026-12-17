@@ -20,6 +20,11 @@ final class Holding {
     var source: String
     var notes: String
     var addedAt: Date
+    /// Color as hex, for example "C91A09". Empty when unknown.
+    /// (Added in milestone 2; the default lets older data open.)
+    var colorRGB: String = ""
+    /// Rebrickable picture of the part. Empty when unknown.
+    var imageURL: String = ""
 
     var location: StorageLocation?
 
@@ -32,6 +37,8 @@ final class Holding {
         isEstimate: Bool = false,
         source: String = "loose",
         notes: String = "",
+        colorRGB: String = "",
+        imageURL: String = "",
         location: StorageLocation? = nil
     ) {
         self.partNumber = partNumber
@@ -43,6 +50,8 @@ final class Holding {
         self.source = source
         self.notes = notes
         self.addedAt = .now
+        self.colorRGB = colorRGB
+        self.imageURL = imageURL
         self.location = location
     }
 }
@@ -63,5 +72,44 @@ final class StorageLocation {
 
     var totalParts: Int {
         holdings.reduce(0) { $0 + $1.quantity }
+    }
+}
+
+/// A whole set, added by its number. Its parts are stored as Holdings
+/// whose `source` is the set number, so they show up in the parts list.
+@Model
+final class LegoSet {
+    /// Rebrickable set number, for example "6080-1".
+    @Attribute(.unique) var setNumber: String
+    var name: String
+    var year: Int
+    var themeID: Int
+    /// Part count Rebrickable gives for one copy.
+    var numParts: Int
+    var imageURL: String
+    /// How many copies of this set the family owns.
+    var copies: Int
+    var includesSpares: Bool
+    var addedAt: Date
+
+    init(
+        setNumber: String,
+        name: String,
+        year: Int,
+        themeID: Int,
+        numParts: Int,
+        imageURL: String,
+        copies: Int = 1,
+        includesSpares: Bool = false
+    ) {
+        self.setNumber = setNumber
+        self.name = name
+        self.year = year
+        self.themeID = themeID
+        self.numParts = numParts
+        self.imageURL = imageURL
+        self.copies = copies
+        self.includesSpares = includesSpares
+        self.addedAt = .now
     }
 }

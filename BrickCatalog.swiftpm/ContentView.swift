@@ -5,6 +5,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     case parts = "Parts"
     case locations = "Locations"
     case sets = "Sets"
+    case settings = "Settings"
 
     var id: String { rawValue }
 
@@ -13,6 +14,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .parts: "square.grid.3x3.fill"
         case .locations: "archivebox"
         case .sets: "shippingbox"
+        case .settings: "gearshape"
         }
     }
 }
@@ -34,11 +36,9 @@ struct ContentView: View {
             case .locations:
                 LocationsView()
             case .sets:
-                ContentUnavailableView(
-                    "Sets come in milestone 2",
-                    systemImage: "shippingbox",
-                    description: Text("You'll add a whole set by its number and get every part at once.")
-                )
+                SetsView()
+            case .settings:
+                SettingsView()
             }
         }
     }
