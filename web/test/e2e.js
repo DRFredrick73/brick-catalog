@@ -24,10 +24,15 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
     if (u.searchParams.get('key') !== 'goodkey') return route.fulfill({ status: 401, headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"detail":"Invalid token."}' });
     if (u.pathname.includes('9999-1')) return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"detail":"Not found."}' });
     if (u.pathname.endsWith('/sets/6080-1/')) return json({ set_num: '6080-1', name: "King's Castle", year: 1984, theme_id: 186, num_parts: 674, set_img_url: img });
-    if (u.pathname.endsWith('/parts/') && u.searchParams.get('page') === '2')
+    if (u.pathname.endsWith('/sets/6080-1/parts/') && u.searchParams.get('page') === '2')
       return json({ count: 4, next: null, results: [row(3, '3001', 'Brick 2 x 4', 5, 'Red', 'C91A09', 1, true), row(4, '3004', 'Brick 1 x 2', 0, 'Black', '05131D', 3, false)] });
-    if (u.pathname.endsWith('/parts/'))
+    if (u.pathname.endsWith('/sets/6080-1/parts/'))
       return json({ count: 4, next: 'https://rebrickable.com/api/v3/lego/sets/6080-1/parts/?page=2&page_size=1000&inc_minifig_parts=1', results: [row(1, '3001', 'Brick 2 x 4', 5, 'Red', 'C91A09', 4, false), row(2, '3001', 'Brick 2 x 4', 5, 'Red', 'C91A09', 2, false)] });
+    if (u.pathname === '/api/v3/lego/parts/3069b/') return json({ part_num: '3069b', name: 'Tile 1 x 2 with Groove', part_img_url: img });
+    if (u.pathname.startsWith('/api/v3/lego/parts/')) return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"detail":"Not found."}' });
+    if (u.pathname === '/api/v3/lego/colors/') return json({ count: 3, next: null, results: [{ id: -1, name: '[Unknown]', rgb: '0033B2' }, { id: 5, name: 'Red', rgb: 'C91A09' }, { id: 2, name: 'Green', rgb: '237841' }] });
+    if (u.pathname.endsWith('/sets/40866-1/')) return json({ set_num: '40866-1', name: 'Small Set', year: 2025, theme_id: 1, num_parts: 3, set_img_url: img });
+    if (u.pathname.endsWith('/sets/40866-1/parts/')) return json({ count: 1, next: null, results: [row(9, '3069b', 'Tile 1 x 2 with Groove', 2, 'Green', '237841', 3, false)] });
     return route.fulfill({ status: 500 });
   });
   const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!ok) process.exitCode = 1; };
@@ -130,6 +135,48 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.click('#tabs a[href="#sets"]');
   await page.waitForSelector('#lookup-form');
   check((await page.$$('.card')).length === 1, 'restore brings set back: ' + (await page.$$('.card')).length + ' / toast ' + await page.textContent('#toast'));
+
+  // Add part: name and picture from your own collection
+  await page.click('#tabs a[href="#parts"]');
+  await page.click('#add-part');
+  await page.fill('#f-number', '3001');
+  await page.waitForFunction(() => /from your collection/.test(document.querySelector('#f-status').textContent));
+  check((await page.inputValue('#f-name')) === 'Brick 2 x 4' && await page.isVisible('#f-img'), 'auto-fill from collection');
+  // ...then from Rebrickable, replacing the name it filled in
+  await page.fill('#f-number', '3069b');
+  await page.waitForFunction(() => /from Rebrickable/.test(document.querySelector('#f-status').textContent));
+  check((await page.inputValue('#f-name')) === 'Tile 1 x 2 with Groove', 'auto-fill from Rebrickable');
+  await page.fill('#f-color', 'green');
+  await page.waitForSelector('#f-swatch .swatch');
+  check(true, 'color swatch shows for a known color');
+  await page.click('#part-form button[type=submit]');
+  await page.fill('#q', 'groove');
+  const grooveRow = await page.textContent('#parts-list .row');
+  check(/3069b · Green/.test(grooveRow) && await page.isVisible('#parts-list .row img.thumb') && await page.isVisible('#parts-list .row .swatch'),
+    'saved part has Rebrickable color name, swatch, picture: ' + grooveRow);
+  await page.fill('#q', '');
+  // Unknown number: says so, keeps what you typed
+  await page.click('#add-part');
+  await page.fill('#f-name', 'My odd piece');
+  await page.fill('#f-number', 'nope');
+  await page.waitForFunction(() => /no part nope/.test(document.querySelector('#f-status').textContent));
+  check((await page.inputValue('#f-name')) === 'My odd piece', 'unknown part keeps typed name');
+  await page.click('#f-cancel');
+
+  // Move a whole set's parts to a location
+  await page.click('#tabs a[href="#sets"]'); await page.click('.card');
+  await page.selectOption('#move-loc', { label: 'Bin 1' });
+  await page.click('#move-btn');
+  await page.click('#tabs a[href="#parts"]');
+  await page.selectOption('#loc-filter', { label: 'Bin 1' });
+  check(/^418 of/.test(await page.textContent('#parts-title')), 'set parts moved to Bin 1: ' + await page.textContent('#parts-title'));
+  await page.selectOption('#loc-filter', '');
+
+  // A set with no spares says so
+  await page.click('#tabs a[href="#sets"]');
+  await page.fill('#set-number', '40866'); await page.click('#lookup-btn');
+  await page.waitForSelector('#add-set');
+  check(/no spare parts/.test(await page.textContent('.preview')) && !(await page.$('#spares')), 'no-spares message: ' + await page.textContent('.preview') + ' spares el: ' + !!(await page.$('#spares')));
 
   // Narrow screen
   await page.setViewportSize({ width: 390, height: 844 });

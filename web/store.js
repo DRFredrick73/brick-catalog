@@ -182,6 +182,15 @@ var Store = (function () {
     data.sets = data.sets.filter(function (s) { return s.id !== id; });
     save();
   }
+  // Moves every part that came from a set into one location (null for none).
+  function moveSetParts(setNumber, locationID) {
+    var moved = 0;
+    data.holdings.forEach(function (h) {
+      if (h.source === setNumber) { h.locationID = locationID || null; moved++; }
+    });
+    save();
+    return moved;
+  }
   function updateSet(id, fields) {
     var s = data.sets.find(function (x) { return x.id === id; });
     if (s) { Object.assign(s, fields); save(); }
@@ -218,7 +227,7 @@ var Store = (function () {
     load: load, onChange: function (f) { listeners.push(f); },
     addHolding: addHolding, updateHolding: updateHolding, deleteHolding: deleteHolding,
     addLocation: addLocation, renameLocation: renameLocation, deleteLocation: deleteLocation, location: location,
-    importSet: importSet, deleteSet: deleteSet, updateSet: updateSet,
+    importSet: importSet, deleteSet: deleteSet, moveSetParts: moveSetParts, updateSet: updateSet,
     exportJSON: exportJSON, importJSON: importJSON,
     getSetting: getSetting, setSetting: setSetting,
     onError: null

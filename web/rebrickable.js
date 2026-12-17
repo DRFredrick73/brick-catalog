@@ -30,7 +30,7 @@ var Rebrickable = (function () {
     return u.toString();
   }
 
-  async function get(url, apiKey, setNumber, fetchImpl) {
+  async function get(url, apiKey, notFoundMessage, fetchImpl) {
     var key = String(apiKey || "").trim();
     if (!key) throw RebrickableError("missingKey", "Add your Rebrickable API key in Settings first.");
     var doFetch = fetchImpl || fetch.bind(window);
@@ -52,8 +52,7 @@ var Rebrickable = (function () {
       if (res.status === 401 || res.status === 403)
         throw RebrickableError("badKey", "Rebrickable didn't accept the API key. Check it in Settings.");
       if (res.status === 404)
-        throw RebrickableError("setNotFound",
-          "Rebrickable has no set " + setNumber + ". Check the number on the box; some sets end in -2 or -3.");
+        throw RebrickableError("notFound", notFoundMessage);
       if (res.status === 429) {
         // Rebrickable allows about one request a second. Wait and retry a couple of times.
         if (attempt < 2) { await sleep((attempt + 1) * 2000); continue; }
@@ -63,10 +62,36 @@ var Rebrickable = (function () {
     }
   }
 
+  function setNotFound(setNumber) {
+    return "Rebrickable has no set " + setNumber + ". Check the number on the box; some sets end in -2 or -3.";
+  }
+
+  // GET /lego/parts/{part_num}/
+  async function getPart(partNumber, apiKey, fetchImpl) {
+    var url = BASE + "parts/" + encodeURIComponent(partNumber) + "/";
+    var j = await get(url, apiKey,
+      "Rebrickable has no part " + partNumber + ". The number is stamped on the part, often under a stud or inside.", fetchImpl);
+    return { partNumber: j.part_num, name: j.name, imageURL: j.part_img_url || "" };
+  }
+
+  // GET /lego/colors/, every page. About 270 colors.
+  async function getColors(apiKey, fetchImpl) {
+    var next = BASE + "colors/?page_size=1000";
+    var colors = [];
+    for (var pages = 0; next && pages < 10; pages++) {
+      var page = await get(next, apiKey, "Rebrickable's color list wasn't found.", fetchImpl);
+      page.results.forEach(function (c) {
+        if (c.id >= 0) colors.push({ id: c.id, name: c.name, rgb: c.rgb || "", isTrans: !!c.is_trans });
+      });
+      next = page.next;
+    }
+    return colors;
+  }
+
   // GET /lego/sets/{set_num}/
   async function getSet(setNumber, apiKey, fetchImpl) {
     var url = BASE + "sets/" + encodeURIComponent(setNumber) + "/";
-    var j = await get(url, apiKey, setNumber, fetchImpl);
+    var j = await get(url, apiKey, setNotFound(setNumber), fetchImpl);
     return {
       setNumber: j.set_num,
       name: j.name,
@@ -82,7 +107,7 @@ var Rebrickable = (function () {
     var next = BASE + "sets/" + encodeURIComponent(setNumber) + "/parts/?page_size=1000&inc_minifig_parts=1";
     var rows = [];
     for (var pages = 0; next && pages < 50; pages++) {
-      var page = await get(next, apiKey, setNumber, fetchImpl);
+      var page = await get(next, apiKey, setNotFound(setNumber), fetchImpl);
       for (var i = 0; i < page.results.length; i++) {
         var r = page.results[i];
         rows.push({
@@ -126,6 +151,8 @@ var Rebrickable = (function () {
   return {
     normalizeSetNumber: normalizeSetNumber,
     getSet: getSet,
+    getPart: getPart,
+    getColors: getColors,
     getSetParts: getSetParts,
     consolidate: consolidate
   };

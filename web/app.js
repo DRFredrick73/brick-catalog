@@ -151,15 +151,60 @@
     });
   }
 
+  // ---------- Colors (Rebrickable's list, cached in this browser) ----------
+  var colorsPromise = null;
+  function loadColors() {
+    var cached = Store.getSetting("colors", null);
+    var fromHoldings = function (list) {
+      // Colors already in the collection fill in when Rebrickable's list isn't available.
+      var seen = {};
+      list.forEach(function (c) { seen[c.id] = true; });
+      Store.data.holdings.forEach(function (h) {
+        if (h.colorID >= 0 && !seen[h.colorID]) {
+          seen[h.colorID] = true;
+          list.push({ id: h.colorID, name: h.colorName, rgb: h.colorRGB });
+        }
+      });
+      return list;
+    };
+    if (cached && cached.length) return Promise.resolve(fromHoldings(cached.slice()));
+    var key = Store.getSetting("apiKey", "");
+    if (!key) return Promise.resolve(fromHoldings([]));
+    if (!colorsPromise) {
+      colorsPromise = Rebrickable.getColors(key).then(function (c) {
+        Store.setSetting("colors", c);
+        return c;
+      }).catch(function () { colorsPromise = null; return []; });
+    }
+    return colorsPromise.then(function (c) { return fromHoldings(c.slice()); });
+  }
+  function findColor(colors, name) {
+    var n = String(name || "").trim().toLowerCase();
+    if (!n) return null;
+    return colors.find(function (c) { return c.name.toLowerCase() === n; }) || null;
+  }
+
   function editHolding(id) {
     var h = id ? Store.data.holdings.find(function (x) { return x.id === id; }) : null;
-    var v = h || { partNumber: "", partName: "", colorName: "", quantity: 1, isEstimate: false, locationID: "", notes: "", source: "loose" };
+    var v = h || { partNumber: "", partName: "", colorName: "", colorID: -1, colorRGB: "", imageURL: "", quantity: 1,
+      isEstimate: false, locationID: "", notes: "", source: "loose" };
+    var colors = [];
+    var imageURL = v.imageURL;
+    var autoName = null;           // the name we filled in, so we only replace our own text
+    var lastLooked = v.partNumber.trim().toLowerCase();
+    var timer = null;
+
     openDialog(
       '<h2>' + (h ? esc(h.partName) : "Add part") + "</h2>" +
-      (h && h.imageURL ? '<img src="' + esc(h.imageURL) + '" alt="" style="max-height:140px;object-fit:contain;background:#fff;border-radius:8px">' : "") +
+      '<img id="f-img" alt="" style="max-height:140px;max-width:100%;object-fit:contain;background:#fff;border-radius:8px;justify-self:start"' +
+        (imageURL ? ' src="' + esc(imageURL) + '"' : " hidden") + ">" +
       '<form id="part-form" class="grid2">' +
-      '<label>Part number<input id="f-number" value="' + esc(v.partNumber) + '" placeholder="for example 3001" autocomplete="off"></label>' +
-      '<label>Color<input id="f-color" value="' + esc(v.colorName === "Unknown" && !h ? "" : v.colorName) + '" placeholder="for example Red"></label>' +
+      '<label>Part number<input id="f-number" value="' + esc(v.partNumber) + '" placeholder="for example 3001" autocomplete="off" spellcheck="false"></label>' +
+      '<label><span>Color <span id="f-swatch"></span></span><input id="f-color" list="color-list" autocomplete="off" value="' +
+        esc(v.colorName === "Unknown" && !h ? "" : v.colorName) + '" placeholder="for example Red"></label>' +
+      '<datalist id="color-list"></datalist>' +
+      '<p class="muted small" id="f-status" role="status" style="grid-column:1/-1;margin:0">' +
+        (h ? "" : "Type the part number and the name and picture fill in.") + "</p>" +
       '<label style="grid-column:1/-1">Name<input id="f-name" value="' + esc(v.partName) + '" placeholder="for example Brick 2 x 4"></label>' +
       '<label>Quantity<input id="f-qty" type="number" min="0" max="100000" inputmode="numeric" value="' + esc(v.quantity) + '"></label>' +
       '<label>Stored in<select id="f-loc">' + locationOptions(v.locationID) + "</select></label>" +
@@ -171,6 +216,56 @@
       (h ? '<button type="button" class="danger" id="f-delete" style="margin-right:auto">Delete</button>' : "") +
       '<button type="button" id="f-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
       function (root) {
+        var numberEl = $("#f-number", root), nameEl = $("#f-name", root), colorEl = $("#f-color", root);
+        var statusEl = $("#f-status", root), imgEl = $("#f-img", root);
+
+        function status(msg, isError) { statusEl.textContent = msg; statusEl.className = isError ? "error small" : "muted small"; }
+        function showImage(url) {
+          imageURL = url || "";
+          if (imageURL) { imgEl.src = imageURL; imgEl.hidden = false; } else { imgEl.removeAttribute("src"); imgEl.hidden = true; }
+        }
+        function fill(name, url, msg) {
+          if (!nameEl.value.trim() || nameEl.value === autoName) { nameEl.value = name; autoName = name; }
+          showImage(url);
+          status(msg);
+        }
+        function drawSwatch() {
+          var c = findColor(colors, colorEl.value) || (h && colorEl.value === h.colorName ? { rgb: h.colorRGB } : null);
+          $("#f-swatch", root).innerHTML = c ? swatch(c.rgb) : "";
+        }
+
+        // Part number -> name and picture: first from parts already owned, then Rebrickable.
+        function lookUpPart() {
+          var n = numberEl.value.trim();
+          if (n.toLowerCase() === lastLooked) return;
+          lastLooked = n.toLowerCase();
+          if (!n) { status(""); return; }
+          var same = Store.data.holdings.filter(function (x) { return x.partNumber.toLowerCase() === n.toLowerCase() && x !== h; });
+          var known = same.find(function (x) { return x.imageURL; }) || same[0];
+          if (known) { fill(known.partName, known.imageURL, "✓ " + known.partName + " (from your collection)"); return; }
+          var key = Store.getSetting("apiKey", "");
+          if (!key) { showImage(""); status("Add your Rebrickable API key in Settings to fill this in automatically."); return; }
+          status("Looking up " + n + "…");
+          Rebrickable.getPart(n, key).then(function (p) {
+            if (numberEl.value.trim().toLowerCase() !== n.toLowerCase()) return; // typed something else meanwhile
+            fill(p.name, p.imageURL, "✓ " + p.name + " (from Rebrickable)");
+          }).catch(function (err) {
+            if (numberEl.value.trim().toLowerCase() !== n.toLowerCase()) return;
+            showImage("");
+            status(err.message, err.code !== "notFound");
+          });
+        }
+        on(numberEl, "input", function () { clearTimeout(timer); timer = setTimeout(lookUpPart, 600); });
+        on(numberEl, "change", function () { clearTimeout(timer); lookUpPart(); });
+        on(colorEl, "input", drawSwatch);
+
+        loadColors().then(function (list) {
+          colors = list.sort(byName);
+          $("#color-list", root).innerHTML = colors.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join("");
+          drawSwatch();
+        });
+        drawSwatch();
+
         on($("#f-cancel", root), "click", closeDialog);
         on($("#f-delete", root), "click", function (e) {
           if (e.target.dataset.armed) { Store.deleteHolding(h.id); closeDialog(); toast("Part deleted."); return; }
@@ -178,9 +273,9 @@
         });
         on($("#part-form", root), "submit", function (e) {
           e.preventDefault();
-          var number = $("#f-number", root).value.trim();
-          var name = $("#f-name", root).value.trim();
-          var color = $("#f-color", root).value.trim();
+          var number = numberEl.value.trim();
+          var name = nameEl.value.trim();
+          var color = colorEl.value.trim();
           var qty = parseInt($("#f-qty", root).value, 10);
           if (!number && !name) { showErr("Give it a part number or a name."); return; }
           if (!(qty >= 0)) { showErr("Quantity must be a number."); return; }
@@ -188,14 +283,17 @@
             partNumber: number || "?",
             partName: name || "Part " + number,
             colorName: color || "Unknown",
+            imageURL: imageURL,
             quantity: Math.min(qty, 100000),
             isEstimate: $("#f-est", root).checked,
             locationID: $("#f-loc", root).value || null,
             notes: $("#f-notes", root).value
           };
+          // Match the typed color to a Rebrickable color, so it gets an id and a swatch.
+          var match = findColor(colors, fields.colorName);
+          if (match) { fields.colorName = match.name; fields.colorID = match.id; fields.colorRGB = match.rgb; }
+          else if (!(h && fields.colorName === h.colorName)) { fields.colorID = -1; fields.colorRGB = ""; }
           if (h) {
-            // A typed color no longer matches the Rebrickable color id and swatch.
-            if (fields.colorName !== h.colorName) { fields.colorID = -1; fields.colorRGB = ""; }
             Store.updateHolding(h.id, fields);
           } else {
             Store.addHolding(Object.assign({ source: "loose" }, fields));
@@ -276,8 +374,10 @@
       '<div class="muted">' + esc(set.setNumber) + " · " + esc(set.year) + " · " + num(pieces) + " pieces in " + num(lines.length) + " kinds</div>" +
       (owned ? "<p style=\"margin:0\">You already have " + (owned.copies === 1 ? "this set" : owned.copies + " copies") +
         ". Adding it again counts another copy and adds its parts.</p>" : "") +
-      '<label class="check"><input type="checkbox" id="spares"' + (lookup.includeSpares ? " checked" : "") + "> Include spare parts" +
-      (spareCount ? " (" + num(spareCount) + ")" : "") + "</label>" +
+      (spareCount
+        ? '<label class="check"><input type="checkbox" id="spares"' + (lookup.includeSpares ? " checked" : "") + "> Include the " +
+          num(spareCount) + " spare " + (spareCount === 1 ? "part" : "parts") + "</label>"
+        : '<p class="muted small" style="margin:0">Rebrickable lists no spare parts for this set.</p>') +
       '<label>Put the parts in<select id="set-loc">' + locationOptions(lookup.locationID) + "</select></label>" +
       (lines.length ? '<div><button class="primary" id="add-set">' + (owned ? "Add another copy (" + num(pieces) + " parts)" : "Add set and " + num(pieces) + " parts") + "</button></div>"
         : '<p class="muted">Rebrickable lists no parts for this set.</p>') +
@@ -299,6 +399,12 @@
     });
   }
 
+  // The location all of these parts share, or "" when they're spread out or have none.
+  function commonLocation(parts) {
+    var first = parts.length ? parts[0].locationID : null;
+    return first && parts.every(function (p) { return p.locationID === first; }) ? first : "";
+  }
+
   function renderSetDetail(id) {
     var s = Store.data.sets.find(function (x) { return x.id === id; });
     if (!s) { main.innerHTML = '<div class="empty-state"><h1>Set not found</h1><p><a href="#sets">Back to sets</a></p></div>'; return; }
@@ -314,12 +420,21 @@
       ">−</button><strong>" + s.copies + "</strong><button id=\"more\" aria-label=\"One more copy\">+</button></span></dd></dl>" +
       '<p class="muted small">Changing copies here doesn\'t change part counts. To add the parts of another copy, look the set up again.</p>' +
       '<p class="bar"><a href="https://rebrickable.com/sets/' + encodeURIComponent(s.setNumber) + '/">View on Rebrickable</a></p>' +
+      '<div class="bar"><label class="grow">Move all of this set\'s parts to<select id="move-loc">' +
+        locationOptions(commonLocation(parts)) + "</select></label>" +
+        '<button id="move-btn">Move</button></div>' +
       '<div class="bar"><button id="show-parts">Show in parts list</button><button class="danger" id="delete-set">Delete set…</button></div>' +
       "</div></div>" +
       "<h2>Parts from this set (" + num(totalQty(parts)) + ")</h2>" +
       '<ul class="list" id="set-parts">' + parts.map(holdingRow).join("") + "</ul>";
     on($("#less"), "click", function () { Store.updateSet(s.id, { copies: Math.max(1, s.copies - 1) }); });
     on($("#more"), "click", function () { Store.updateSet(s.id, { copies: Math.min(99, s.copies + 1) }); });
+    on($("#move-btn"), "click", function () {
+      var locID = $("#move-loc").value || null;
+      var moved = Store.moveSetParts(s.setNumber, locID);
+      var loc = Store.location(locID);
+      toast("Moved " + num(moved) + " kinds of parts to " + (loc ? loc.name : "no location") + ".");
+    });
     on($("#show-parts"), "click", function () {
       partsState = { q: "", locationID: "", source: s.setNumber, shown: PAGE };
       location.hash = "parts";
