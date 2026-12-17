@@ -1,0 +1,132 @@
+// Rebrickable API v3 client and inventory helpers.
+// Mirrors BrickCatalog.swiftpm/Rebrickable.swift so the two apps behave the same.
+// Plain script (no modules) so index.html works when opened straight from disk.
+
+var Rebrickable = (function () {
+  var BASE = "https://rebrickable.com/api/v3/lego/";
+
+  function RebrickableError(code, message) {
+    var e = new Error(message);
+    e.code = code;
+    return e;
+  }
+
+  // "6080" -> "6080-1", " 10497-1 " -> "10497-1". Returns null for empty or odd input.
+  function normalizeSetNumber(input) {
+    var s = String(input || "").trim().replace(/\s+/g, "");
+    if (!s || !/^[A-Za-z0-9._-]+$/.test(s)) return null;
+    return s.indexOf("-") >= 0 ? s : s + "-1";
+  }
+
+  function sleep(ms) {
+    return new Promise(function (r) { setTimeout(r, ms); });
+  }
+
+  // The key goes in the query string instead of an Authorization header.
+  // Rebrickable accepts both, and a plain GET avoids a browser preflight request.
+  function withKey(url, key) {
+    var u = new URL(url);
+    u.searchParams.set("key", key);
+    return u.toString();
+  }
+
+  async function get(url, apiKey, setNumber, fetchImpl) {
+    var key = String(apiKey || "").trim();
+    if (!key) throw RebrickableError("missingKey", "Add your Rebrickable API key in Settings first.");
+    var doFetch = fetchImpl || fetch.bind(window);
+    for (var attempt = 0; ; attempt++) {
+      var res;
+      try {
+        res = await doFetch(withKey(url, key), { headers: { Accept: "application/json" } });
+      } catch (err) {
+        throw RebrickableError("network",
+          "Couldn't reach Rebrickable. Check the internet connection. (" + (err && err.message || err) + ")");
+      }
+      if (res.ok) {
+        try {
+          return await res.json();
+        } catch (err) {
+          throw RebrickableError("unreadable", "Rebrickable sent something the app couldn't read.");
+        }
+      }
+      if (res.status === 401 || res.status === 403)
+        throw RebrickableError("badKey", "Rebrickable didn't accept the API key. Check it in Settings.");
+      if (res.status === 404)
+        throw RebrickableError("setNotFound",
+          "Rebrickable has no set " + setNumber + ". Check the number on the box; some sets end in -2 or -3.");
+      if (res.status === 429) {
+        // Rebrickable allows about one request a second. Wait and retry a couple of times.
+        if (attempt < 2) { await sleep((attempt + 1) * 2000); continue; }
+        throw RebrickableError("throttled", "Rebrickable is asking us to slow down. Wait a minute and try again.");
+      }
+      throw RebrickableError("server", "Rebrickable answered with an error (" + res.status + "). Try again later.");
+    }
+  }
+
+  // GET /lego/sets/{set_num}/
+  async function getSet(setNumber, apiKey, fetchImpl) {
+    var url = BASE + "sets/" + encodeURIComponent(setNumber) + "/";
+    var j = await get(url, apiKey, setNumber, fetchImpl);
+    return {
+      setNumber: j.set_num,
+      name: j.name,
+      year: j.year,
+      themeID: j.theme_id,
+      numParts: j.num_parts,
+      imageURL: j.set_img_url || ""
+    };
+  }
+
+  // GET /lego/sets/{set_num}/parts/, following every page. Minifigure parts included.
+  async function getSetParts(setNumber, apiKey, fetchImpl) {
+    var next = BASE + "sets/" + encodeURIComponent(setNumber) + "/parts/?page_size=1000&inc_minifig_parts=1";
+    var rows = [];
+    for (var pages = 0; next && pages < 50; pages++) {
+      var page = await get(next, apiKey, setNumber, fetchImpl);
+      for (var i = 0; i < page.results.length; i++) {
+        var r = page.results[i];
+        rows.push({
+          partNumber: r.part.part_num,
+          partName: r.part.name,
+          imageURL: r.part.part_img_url || "",
+          colorID: r.color.id,
+          colorName: r.color.name,
+          colorRGB: r.color.rgb || "",
+          quantity: r.quantity,
+          isSpare: !!r.is_spare
+        });
+      }
+      next = page.next;
+    }
+    return rows;
+  }
+
+  // Adds together rows for the same part and color (Rebrickable can list one
+  // in the set, again inside a minifigure, again as a spare). Keeps Rebrickable's order.
+  function consolidate(rows, includeSpares) {
+    var lines = [];
+    var index = {};
+    rows.forEach(function (r) {
+      if (r.isSpare && !includeSpares) return;
+      var k = r.partNumber + "|" + r.colorID;
+      if (k in index) {
+        lines[index[k]].quantity += r.quantity;
+      } else {
+        index[k] = lines.length;
+        lines.push({
+          partNumber: r.partNumber, partName: r.partName,
+          colorID: r.colorID, colorName: r.colorName, colorRGB: r.colorRGB,
+          imageURL: r.imageURL, quantity: r.quantity
+        });
+      }
+    });
+    return lines;
+  }
+
+  return {
+    normalizeSetNumber: normalizeSetNumber,
+    getSet: getSet,
+    getSetParts: getSetParts,
+    consolidate: consolidate
+  };
+})();

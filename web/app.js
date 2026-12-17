@@ -1,0 +1,463 @@
+// Brick Catalog web app: screens and interaction.
+// Views: #parts, #sets, #set-<id>, #locations, #settings.
+{
+  var main = document.getElementById("main");
+  var dialog = document.getElementById("dialog");
+  var dialogBody = document.getElementById("dialog-body");
+  var toastEl = document.getElementById("toast");
+
+  var PAGE = 200; // rows drawn at a time in long lists
+
+  var partsState = { q: "", locationID: "", source: "", shown: PAGE };
+  var lookup = { number: "", phase: "idle", set: null, rows: [], error: "", includeSpares: false, locationID: "" };
+
+  // ---------- helpers ----------
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function num(n) { return Number(n || 0).toLocaleString(); }
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function on(el, ev, fn) { if (el) el.addEventListener(ev, fn); }
+
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toast.t);
+    toast.t = setTimeout(function () { toastEl.classList.remove("show"); }, 3500);
+  }
+  Store.onError = toast;
+
+  function img(url, cls) {
+    if (!url) return '<div class="' + cls + ' empty" aria-hidden="true">no pic</div>';
+    return '<img class="' + cls + '" loading="lazy" alt="" src="' + esc(url) + '" onerror="this.style.visibility=\'hidden\'">';
+  }
+  function swatch(rgb) {
+    return /^#?[0-9a-f]{6}$/i.test(rgb || "")
+      ? '<span class="swatch" style="background:#' + esc(rgb.replace("#", "")) + '"></span>' : "";
+  }
+  function locationOptions(selectedID, extra) {
+    var opts = (extra || '<option value="">No location</option>');
+    return opts + Store.data.locations.slice().sort(byName).map(function (l) {
+      return '<option value="' + esc(l.id) + '"' + (l.id === selectedID ? " selected" : "") + ">" + esc(l.name) + "</option>";
+    }).join("");
+  }
+  function byName(a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); }
+  function totalQty(list) { return list.reduce(function (s, h) { return s + h.quantity; }, 0); }
+
+  function openDialog(html, bind) {
+    dialogBody.innerHTML = html;
+    if (bind) bind(dialogBody);
+    if (!dialog.open) dialog.showModal();
+    var first = $("input, select, textarea, button.primary", dialogBody);
+    if (first) first.focus();
+  }
+  function closeDialog() { if (dialog.open) dialog.close(); }
+  on(dialog, "click", function (e) { if (e.target === dialog) closeDialog(); });
+
+  // ---------- routing ----------
+  function route() {
+    var hash = location.hash.replace(/^#/, "") || "parts";
+    var view = hash.indexOf("set-") === 0 ? "sets" : hash;
+    $all("#tabs a").forEach(function (a) {
+      if (a.dataset.view === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    if (hash.indexOf("set-") === 0) return renderSetDetail(hash.slice(4));
+    switch (hash) {
+      case "sets": return renderSets();
+      case "locations": return renderLocations();
+      case "settings": return renderSettings();
+      default: return renderParts();
+    }
+  }
+  window.addEventListener("hashchange", function () { route(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
+
+  // ---------- Parts ----------
+  function filteredHoldings() {
+    var q = partsState.q.trim().toLowerCase();
+    return Store.data.holdings.filter(function (h) {
+      if (partsState.locationID === "none" && h.locationID) return false;
+      if (partsState.locationID && partsState.locationID !== "none" && h.locationID !== partsState.locationID) return false;
+      if (partsState.source && h.source !== partsState.source) return false;
+      if (!q) return true;
+      return h.partName.toLowerCase().indexOf(q) >= 0 || h.partNumber.toLowerCase().indexOf(q) >= 0 ||
+        h.colorName.toLowerCase().indexOf(q) >= 0;
+    }).sort(function (a, b) { return a.addedAt < b.addedAt ? 1 : a.addedAt > b.addedAt ? -1 : 0; });
+  }
+
+  function holdingRow(h) {
+    var loc = Store.location(h.locationID);
+    return '<li class="row" tabindex="0" data-id="' + esc(h.id) + '">' +
+      img(h.imageURL, "thumb") +
+      '<div><div class="name">' + esc(h.partName) + '</div><div class="meta">' +
+      "<span>" + swatch(h.colorRGB) + esc(h.partNumber) + " · " + esc(h.colorName) + "</span>" +
+      (loc ? '<span class="tag">' + esc(loc.name) + "</span>" : "") +
+      (h.source !== "loose" ? '<span class="tag">Set ' + esc(h.source) + "</span>" : "") +
+      "</div></div>" +
+      '<div class="qty">' + (h.isEstimate ? "~" : "") + num(h.quantity) + "</div></li>";
+  }
+
+  function renderParts() {
+    var all = Store.data.holdings;
+    if (!all.length) {
+      main.innerHTML = '<div class="empty-state"><h1>No parts yet</h1>' +
+        "<p>Add parts one at a time, or add a whole set by its number and get every part at once.</p>" +
+        '<p class="bar" style="justify-content:center"><button class="primary" id="add-part">Add a part</button>' +
+        '<a class="btn" href="#sets" style="text-decoration:none">Add a set</a></p></div>';
+      on($("#add-part"), "click", function () { editHolding(null); });
+      return;
+    }
+    main.innerHTML =
+      '<div class="head-row"><h1 id="parts-title"></h1><button class="primary" id="add-part">Add part</button></div>' +
+      '<div class="bar">' +
+      '<label class="grow">Search<input id="q" type="search" placeholder="Name, number, or color" value="' + esc(partsState.q) + '"></label>' +
+      '<label>Location<select id="loc-filter">' +
+      locationOptions(partsState.locationID, '<option value="">All locations</option><option value="none"' +
+        (partsState.locationID === "none" ? " selected" : "") + ">No location</option>") +
+      "</select></label>" +
+      (partsState.source ? '<button id="clear-source">Only set ' + esc(partsState.source) + " ✕</button>" : "") +
+      "</div>" +
+      '<ul class="list" id="parts-list"></ul><div id="parts-more"></div>';
+    on($("#add-part"), "click", function () { editHolding(null); });
+    on($("#q"), "input", function (e) { partsState.q = e.target.value; partsState.shown = PAGE; drawPartsList(); });
+    on($("#loc-filter"), "change", function (e) { partsState.locationID = e.target.value; partsState.shown = PAGE; drawPartsList(); });
+    on($("#clear-source"), "click", function () { partsState.source = ""; renderParts(); });
+    drawPartsList();
+  }
+
+  function drawPartsList() {
+    var list = filteredHoldings();
+    var filtering = partsState.q || partsState.locationID || partsState.source;
+    $("#parts-title").textContent = filtering
+      ? num(totalQty(list)) + " of " + num(totalQty(Store.data.holdings)) + " parts"
+      : num(totalQty(list)) + " parts";
+    var ul = $("#parts-list");
+    ul.innerHTML = list.length
+      ? list.slice(0, partsState.shown).map(holdingRow).join("")
+      : '<li class="empty-state">Nothing matches.</li>';
+    bindRows(ul, function (id) { editHolding(id); });
+    var more = $("#parts-more");
+    more.innerHTML = list.length > partsState.shown
+      ? '<button class="more" id="show-more">Show more (' + num(list.length - partsState.shown) + " left)</button>" : "";
+    on($("#show-more"), "click", function () { partsState.shown += PAGE; drawPartsList(); });
+  }
+
+  function bindRows(root, fn) {
+    $all(".row", root).forEach(function (r) {
+      on(r, "click", function () { fn(r.dataset.id); });
+      on(r, "keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(r.dataset.id); } });
+    });
+  }
+
+  function editHolding(id) {
+    var h = id ? Store.data.holdings.find(function (x) { return x.id === id; }) : null;
+    var v = h || { partNumber: "", partName: "", colorName: "", quantity: 1, isEstimate: false, locationID: "", notes: "", source: "loose" };
+    openDialog(
+      '<h2>' + (h ? esc(h.partName) : "Add part") + "</h2>" +
+      (h && h.imageURL ? '<img src="' + esc(h.imageURL) + '" alt="" style="max-height:140px;object-fit:contain;background:#fff;border-radius:8px">' : "") +
+      '<form id="part-form" class="grid2">' +
+      '<label>Part number<input id="f-number" value="' + esc(v.partNumber) + '" placeholder="for example 3001" autocomplete="off"></label>' +
+      '<label>Color<input id="f-color" value="' + esc(v.colorName === "Unknown" && !h ? "" : v.colorName) + '" placeholder="for example Red"></label>' +
+      '<label style="grid-column:1/-1">Name<input id="f-name" value="' + esc(v.partName) + '" placeholder="for example Brick 2 x 4"></label>' +
+      '<label>Quantity<input id="f-qty" type="number" min="0" max="100000" inputmode="numeric" value="' + esc(v.quantity) + '"></label>' +
+      '<label>Stored in<select id="f-loc">' + locationOptions(v.locationID) + "</select></label>" +
+      '<label class="check" style="grid-column:1/-1"><input id="f-est" type="checkbox"' + (v.isEstimate ? " checked" : "") + "> Rough estimate (“about 400”)</label>" +
+      '<label style="grid-column:1/-1">Notes<textarea id="f-notes">' + esc(v.notes) + "</textarea></label>" +
+      (h && h.source !== "loose" ? '<p class="muted small" style="grid-column:1/-1;margin:0">From set ' + esc(h.source) + "</p>" : "") +
+      '<p class="error" id="f-error" style="grid-column:1/-1;margin:0" hidden></p>' +
+      '<div class="actions" style="grid-column:1/-1">' +
+      (h ? '<button type="button" class="danger" id="f-delete" style="margin-right:auto">Delete</button>' : "") +
+      '<button type="button" id="f-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
+      function (root) {
+        on($("#f-cancel", root), "click", closeDialog);
+        on($("#f-delete", root), "click", function (e) {
+          if (e.target.dataset.armed) { Store.deleteHolding(h.id); closeDialog(); toast("Part deleted."); return; }
+          e.target.dataset.armed = "1"; e.target.textContent = "Click again to delete";
+        });
+        on($("#part-form", root), "submit", function (e) {
+          e.preventDefault();
+          var number = $("#f-number", root).value.trim();
+          var name = $("#f-name", root).value.trim();
+          var color = $("#f-color", root).value.trim();
+          var qty = parseInt($("#f-qty", root).value, 10);
+          if (!number && !name) { showErr("Give it a part number or a name."); return; }
+          if (!(qty >= 0)) { showErr("Quantity must be a number."); return; }
+          var fields = {
+            partNumber: number || "?",
+            partName: name || "Part " + number,
+            colorName: color || "Unknown",
+            quantity: Math.min(qty, 100000),
+            isEstimate: $("#f-est", root).checked,
+            locationID: $("#f-loc", root).value || null,
+            notes: $("#f-notes", root).value
+          };
+          if (h) {
+            // A typed color no longer matches the Rebrickable color id and swatch.
+            if (fields.colorName !== h.colorName) { fields.colorID = -1; fields.colorRGB = ""; }
+            Store.updateHolding(h.id, fields);
+          } else {
+            Store.addHolding(Object.assign({ source: "loose" }, fields));
+            toast("Part added.");
+          }
+          closeDialog();
+        });
+        function showErr(m) { var el = $("#f-error", root); el.textContent = m; el.hidden = false; }
+      });
+  }
+
+  // ---------- Sets ----------
+  function renderSets() {
+    var sets = Store.data.sets.slice().sort(function (a, b) { return a.addedAt < b.addedAt ? 1 : -1; });
+    var copies = sets.reduce(function (s, x) { return s + x.copies; }, 0);
+    main.innerHTML =
+      "<h1>Sets</h1>" +
+      '<section class="lookup"><form id="lookup-form" class="bar">' +
+      '<label class="grow">Set number (from the box or instructions)<input id="set-number" autocomplete="off" placeholder="for example 6080" value="' + esc(lookup.number) + '"></label>' +
+      '<button class="primary" type="submit" id="lookup-btn">Look up</button></form>' +
+      '<p class="muted small" style="margin:0">“-1” is added for you if you leave it off.</p>' +
+      '<div id="lookup-result"></div></section>' +
+      '<div class="head-row"><h2>' + (sets.length ? num(copies) + (copies === 1 ? " set" : " sets") + " in the collection" : "No sets yet") + "</h2></div>" +
+      (sets.length ? '<div class="cards">' + sets.map(setCard).join("") + "</div>"
+        : '<p class="muted">Look up a set above and every part in it is added to your parts list.</p>');
+    on($("#lookup-form"), "submit", function (e) { e.preventDefault(); doLookup(); });
+    on($("#set-number"), "input", function (e) { lookup.number = e.target.value; });
+    $all(".card").forEach(function (c) { on(c, "click", function () { location.hash = "set-" + c.dataset.id; }); });
+    drawLookup();
+  }
+
+  function setCard(s) {
+    return '<button class="card" data-id="' + esc(s.id) + '">' +
+      (s.imageURL ? '<img loading="lazy" alt="" src="' + esc(s.imageURL) + '" onerror="this.style.visibility=\'hidden\'">' : '<div class="noimg">no picture</div>') +
+      '<div class="body"><strong>' + esc(s.name) + "</strong>" +
+      '<span class="muted small">' + esc(s.setNumber) + " · " + esc(s.year) + " · " + num(s.numParts) + " pieces</span>" +
+      (s.copies > 1 ? '<span class="copies">×' + s.copies + " copies</span>" : "") + "</div></button>";
+  }
+
+  async function doLookup() {
+    var number = Rebrickable.normalizeSetNumber(lookup.number);
+    if (!number) { lookup.phase = "failed"; lookup.error = "Type a set number, like 6080 or 10497-1."; drawLookup(); return; }
+    lookup.number = number;
+    $("#set-number").value = number;
+    lookup.phase = "loading"; drawLookup();
+    var key = Store.getSetting("apiKey", "");
+    try {
+      var set = await Rebrickable.getSet(number, key);
+      var rows = await Rebrickable.getSetParts(set.setNumber, key);
+      lookup.set = set; lookup.rows = rows; lookup.phase = "found";
+    } catch (err) {
+      lookup.phase = "failed"; lookup.error = err.message;
+      lookup.errorCode = err.code;
+    }
+    if (location.hash === "#sets" || location.hash === "") drawLookup();
+  }
+
+  function drawLookup() {
+    var box = $("#lookup-result");
+    if (!box) return;
+    var btn = $("#lookup-btn");
+    if (btn) btn.disabled = lookup.phase === "loading";
+    if (lookup.phase === "idle") { box.innerHTML = ""; return; }
+    if (lookup.phase === "loading") { box.innerHTML = '<p>Asking Rebrickable…</p>'; return; }
+    if (lookup.phase === "failed") {
+      box.innerHTML = '<p class="error">' + esc(lookup.error) + "</p>" +
+        (lookup.errorCode === "missingKey" || lookup.errorCode === "badKey" ? '<p><a href="#settings">Go to Settings</a></p>' : "");
+      return;
+    }
+    var set = lookup.set;
+    var lines = Rebrickable.consolidate(lookup.rows, lookup.includeSpares);
+    var pieces = totalQty(lines);
+    var spareCount = totalQty(lookup.rows.filter(function (r) { return r.isSpare; }));
+    var owned = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber; });
+    box.innerHTML =
+      '<div class="preview">' + (set.imageURL ? '<img alt="" src="' + esc(set.imageURL) + '">' : "") +
+      '<div class="facts"><div class="big">' + esc(set.name) + "</div>" +
+      '<div class="muted">' + esc(set.setNumber) + " · " + esc(set.year) + " · " + num(pieces) + " pieces in " + num(lines.length) + " kinds</div>" +
+      (owned ? "<p style=\"margin:0\">You already have " + (owned.copies === 1 ? "this set" : owned.copies + " copies") +
+        ". Adding it again counts another copy and adds its parts.</p>" : "") +
+      '<label class="check"><input type="checkbox" id="spares"' + (lookup.includeSpares ? " checked" : "") + "> Include spare parts" +
+      (spareCount ? " (" + num(spareCount) + ")" : "") + "</label>" +
+      '<label>Put the parts in<select id="set-loc">' + locationOptions(lookup.locationID) + "</select></label>" +
+      (lines.length ? '<div><button class="primary" id="add-set">' + (owned ? "Add another copy (" + num(pieces) + " parts)" : "Add set and " + num(pieces) + " parts") + "</button></div>"
+        : '<p class="muted">Rebrickable lists no parts for this set.</p>') +
+      "</div></div>" +
+      (lines.length ? '<details style="margin-top:16px"><summary>See the inventory</summary><ul class="list" style="margin-top:8px">' +
+        lines.map(function (l) {
+          return '<li class="row" style="cursor:default">' + img(l.imageURL, "thumb") +
+            '<div><div class="name">' + esc(l.partName) + '</div><div class="meta"><span>' + swatch(l.colorRGB) +
+            esc(l.partNumber) + " · " + esc(l.colorName) + '</span></div></div><div class="qty">×' + num(l.quantity) + "</div></li>";
+        }).join("") + "</ul></details>" : "");
+    on($("#spares"), "change", function (e) { lookup.includeSpares = e.target.checked; drawLookup(); });
+    on($("#set-loc"), "change", function (e) { lookup.locationID = e.target.value; });
+    on($("#add-set"), "click", function () {
+      var added = Store.importSet(set, lines, lookup.includeSpares, lookup.locationID || null);
+      toast("Added " + set.name + " (" + num(added) + " parts).");
+      var saved = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber; });
+      lookup = { number: "", phase: "idle", set: null, rows: [], error: "", includeSpares: false, locationID: lookup.locationID };
+      location.hash = "set-" + saved.id;
+    });
+  }
+
+  function renderSetDetail(id) {
+    var s = Store.data.sets.find(function (x) { return x.id === id; });
+    if (!s) { main.innerHTML = '<div class="empty-state"><h1>Set not found</h1><p><a href="#sets">Back to sets</a></p></div>'; return; }
+    var parts = Store.data.holdings.filter(function (h) { return h.source === s.setNumber; })
+      .sort(function (a, b) { return a.colorName.localeCompare(b.colorName) || a.partName.localeCompare(b.partName); });
+    main.innerHTML =
+      '<p><a href="#sets">← Sets</a></p>' +
+      '<div class="detail">' + (s.imageURL ? '<img alt="" src="' + esc(s.imageURL) + '">' : "") +
+      "<div><h1>" + esc(s.name) + "</h1>" +
+      '<dl class="facts"><dt>Number</dt><dd>' + esc(s.setNumber) + "</dd><dt>Year</dt><dd>" + esc(s.year) +
+      "</dd><dt>Pieces per copy</dt><dd>" + num(s.numParts) + "</dd><dt>Spares included</dt><dd>" + (s.includesSpares ? "Yes" : "No") +
+      "</dd><dt>Copies</dt><dd><span class=\"stepper\"><button id=\"less\" aria-label=\"One fewer copy\"" + (s.copies <= 1 ? " disabled" : "") +
+      ">−</button><strong>" + s.copies + "</strong><button id=\"more\" aria-label=\"One more copy\">+</button></span></dd></dl>" +
+      '<p class="muted small">Changing copies here doesn\'t change part counts. To add the parts of another copy, look the set up again.</p>' +
+      '<p class="bar"><a href="https://rebrickable.com/sets/' + encodeURIComponent(s.setNumber) + '/">View on Rebrickable</a></p>' +
+      '<div class="bar"><button id="show-parts">Show in parts list</button><button class="danger" id="delete-set">Delete set…</button></div>' +
+      "</div></div>" +
+      "<h2>Parts from this set (" + num(totalQty(parts)) + ")</h2>" +
+      '<ul class="list" id="set-parts">' + parts.map(holdingRow).join("") + "</ul>";
+    on($("#less"), "click", function () { Store.updateSet(s.id, { copies: Math.max(1, s.copies - 1) }); });
+    on($("#more"), "click", function () { Store.updateSet(s.id, { copies: Math.min(99, s.copies + 1) }); });
+    on($("#show-parts"), "click", function () {
+      partsState = { q: "", locationID: "", source: s.setNumber, shown: PAGE };
+      location.hash = "parts";
+    });
+    bindRows($("#set-parts"), function (hid) { editHolding(hid); });
+    on($("#delete-set"), "click", function () {
+      openDialog(
+        "<h2>Delete " + esc(s.name) + "?</h2>" +
+        "<p>Keep the parts if the set was taken apart and mixed into your bins. They stay in the parts list as loose parts.</p>" +
+        '<div class="actions"><button id="d-cancel">Cancel</button><button id="d-keep">Delete set, keep parts</button>' +
+        '<button class="primary" id="d-all">Delete set and its parts</button></div>',
+        function (root) {
+          on($("#d-cancel", root), "click", closeDialog);
+          on($("#d-keep", root), "click", function () { closeDialog(); Store.deleteSet(s.id, false); location.hash = "sets"; toast("Set deleted; parts kept."); });
+          on($("#d-all", root), "click", function () { closeDialog(); Store.deleteSet(s.id, true); location.hash = "sets"; toast("Set and its parts deleted."); });
+        });
+    });
+  }
+
+  // ---------- Locations ----------
+  function renderLocations() {
+    var locs = Store.data.locations.slice().sort(byName);
+    var counts = {};
+    Store.data.holdings.forEach(function (h) { if (h.locationID) counts[h.locationID] = (counts[h.locationID] || 0) + h.quantity; });
+    main.innerHTML =
+      "<h1>Locations</h1>" +
+      '<form id="loc-form" class="bar"><label class="grow">New location<input id="loc-name" placeholder="like “Bin 3, garage shelf”" autocomplete="off"></label>' +
+      '<button class="primary" type="submit">Add</button></form>' +
+      (locs.length ? '<ul class="list">' + locs.map(function (l) {
+        return '<li class="row" style="grid-template-columns:minmax(0,1fr) auto auto;cursor:default">' +
+          '<div class="name">' + esc(l.name) + "</div>" +
+          '<a href="#parts" data-show="' + esc(l.id) + '">' + num(counts[l.id] || 0) + " parts</a>" +
+          '<span class="bar" style="margin:0"><button data-rename="' + esc(l.id) + '">Rename</button>' +
+          '<button class="danger" data-delete="' + esc(l.id) + '">Delete</button></span></li>';
+      }).join("") + "</ul>"
+        : '<p class="muted">No locations yet. Add the bins, drawers and boxes where parts live.</p>');
+    on($("#loc-form"), "submit", function (e) {
+      e.preventDefault();
+      if (Store.addLocation($("#loc-name").value)) $("#loc-name").focus();
+    });
+    $all("[data-show]").forEach(function (a) {
+      on(a, "click", function () { partsState = { q: "", locationID: a.dataset.show, source: "", shown: PAGE }; });
+    });
+    $all("[data-rename]").forEach(function (b) {
+      on(b, "click", function () {
+        var l = Store.location(b.dataset.rename);
+        openDialog('<h2>Rename location</h2><form id="r-form" class="grid2"><label style="grid-column:1/-1">Name<input id="r-name" value="' + esc(l.name) + '"></label>' +
+          '<div class="actions" style="grid-column:1/-1"><button type="button" id="r-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
+          function (root) {
+            on($("#r-cancel", root), "click", closeDialog);
+            on($("#r-form", root), "submit", function (e) { e.preventDefault(); Store.renameLocation(l.id, $("#r-name", root).value); closeDialog(); });
+          });
+      });
+    });
+    $all("[data-delete]").forEach(function (b) {
+      on(b, "click", function () {
+        var l = Store.location(b.dataset.delete);
+        openDialog("<h2>Delete " + esc(l.name) + "?</h2><p>Its " + num(counts[l.id] || 0) +
+          " parts stay in the parts list, with no location.</p>" +
+          '<div class="actions"><button id="x-cancel">Cancel</button><button class="primary" id="x-ok">Delete location</button></div>',
+          function (root) {
+            on($("#x-cancel", root), "click", closeDialog);
+            on($("#x-ok", root), "click", function () { closeDialog(); Store.deleteLocation(l.id); });
+          });
+      });
+    });
+  }
+
+  // ---------- Settings ----------
+  function renderSettings() {
+    var d = Store.data;
+    main.innerHTML =
+      "<h1>Settings</h1>" +
+      '<section class="lookup"><h2>Rebrickable API key</h2>' +
+      "<p>Adding a set needs a free API key. Make an account at <a href=\"https://rebrickable.com\">rebrickable.com</a>, " +
+      "open your account's Settings, choose the API tab, generate a key, and paste it here. It's kept only in this browser.</p>" +
+      '<div class="bar"><label class="grow">API key<input id="api-key" type="password" autocomplete="off" spellcheck="false" value="' + esc(Store.getSetting("apiKey", "")) + '"></label>' +
+      '<label class="check" style="margin-bottom:10px"><input type="checkbox" id="show-key"> Show</label>' +
+      '<button id="check-key">Check key</button></div><p id="key-result" role="status"></p></section>' +
+      '<section class="lookup"><h2>Backup</h2>' +
+      "<p>Your collection (" + num(totalQty(d.holdings)) + " parts, " + num(d.sets.length) + " sets, " + num(d.locations.length) +
+      " locations) is saved in this browser only. Clearing browsing data erases it, so download a backup now and then." +
+      " A backup file also moves the collection to another computer.</p>" +
+      '<div class="bar"><button class="primary" id="backup">Download backup</button>' +
+      '<label class="btn" style="display:flex;align-items:center;color:var(--ink);font-size:16px">Restore from backup…' +
+      '<input type="file" id="restore" accept=".json,application/json" hidden></label></div></section>';
+    on($("#api-key"), "input", function (e) { Store.setSetting("apiKey", e.target.value.trim()); $("#key-result").textContent = ""; });
+    on($("#show-key"), "change", function (e) { $("#api-key").type = e.target.checked ? "text" : "password"; });
+    on($("#check-key"), "click", async function (e) {
+      var out = $("#key-result");
+      e.target.disabled = true; out.textContent = "Checking…"; out.className = "";
+      try {
+        var set = await Rebrickable.getSet("6080-1", Store.getSetting("apiKey", ""));
+        out.textContent = "✓ Key works (found " + set.name + ").";
+      } catch (err) {
+        out.textContent = err.message; out.className = "error";
+      }
+      e.target.disabled = false;
+    });
+    on($("#backup"), "click", function () {
+      var blob = new Blob([Store.exportJSON()], { type: "application/json" });
+      var a = document.createElement("a");
+      var day = new Date();
+      a.download = "brick-catalog-" + day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" +
+        String(day.getDate()).padStart(2, "0") + ".json";
+      a.href = URL.createObjectURL(blob);
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    });
+    on($("#restore"), "change", function (e) {
+      var file = e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      file.text().then(function (text) {
+        var parsed;
+        try { parsed = JSON.parse(text); if (!Array.isArray(parsed.holdings)) throw 0; }
+        catch (x) { toast("That file isn't a Brick Catalog backup."); return; }
+        openDialog("<h2>Replace your collection?</h2><p>This replaces everything in this browser with the backup (" +
+          num((parsed.holdings || []).length) + " part entries, " + num((parsed.sets || []).length) + " sets). Download a backup of the current one first if you might want it.</p>" +
+          '<div class="actions"><button id="rs-cancel">Cancel</button><button class="primary" id="rs-ok">Replace</button></div>',
+          function (root) {
+            on($("#rs-cancel", root), "click", closeDialog);
+            on($("#rs-ok", root), "click", function () {
+              closeDialog();
+              try { Store.importJSON(text); toast("Backup restored."); } catch (err) { toast(err.message); }
+            });
+          });
+      });
+    });
+  }
+
+  // ---------- start ----------
+  Store.load();
+  Store.onChange(function () {
+    // Redraw the current screen, keeping the scroll position.
+    var y = window.scrollY;
+    route();
+    window.scrollTo(0, y);
+  });
+  route();
+}

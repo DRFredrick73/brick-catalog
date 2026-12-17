@@ -1,10 +1,23 @@
 # Brick Catalog
 
-An iPad app for cataloging a family LEGO collection: parts, colors, quantities, and which bin they're in. Later it will add whole sets by number and show "what can I build" from the parts you own.
+An app for cataloging a family LEGO collection: parts, colors, quantities, and which bin they're in, plus whole sets added by number. Later it will show "what can I build" from the parts you own.
 
-Built entirely on iPad with [Swift Playgrounds](https://apps.apple.com/app/id908519492), using SwiftUI and SwiftData. No Mac needed.
+There are two versions in this repo:
 
-## Open it on the iPad
+- **`web/`**: a web app for Windows (or any computer). This is the one being developed first.
+- **`BrickCatalog.swiftpm`**: the iPad app, built in [Swift Playgrounds](https://apps.apple.com/app/id908519492) with SwiftUI and SwiftData. Features get ported here from the web app.
+
+Both use the same records (parts, storage locations, sets), so a backup from one can later be loaded into the other.
+
+## Open the web app on Windows
+
+1. Get the files: on GitHub, open this repo, choose **Code › Download ZIP**, and unzip it. (Or clone it with Git or GitHub Desktop, which makes updates easier.)
+2. Open the `web` folder and double-click **index.html**. It opens in Edge or Chrome. No server or install needed.
+3. Bookmark it. To update later, download or pull again into the same folder; your collection stays in the browser.
+
+Your collection is saved in that browser on that computer. Use **Settings › Download backup** now and then: clearing browsing data erases the collection, and the backup file restores it or moves it to another computer.
+
+## Open the iPad app
 
 1. Install **Swift Playgrounds** and **Working Copy** from the App Store.
 2. In Working Copy, sign in to GitHub and clone this repo.
@@ -20,9 +33,9 @@ Adding a set by number downloads its parts list from Rebrickable, which needs a 
 
 1. Make an account at [rebrickable.com](https://rebrickable.com).
 2. Go to your account's **Settings › API** and generate a key.
-3. In the app, open **Settings** in the sidebar, paste the key, and tap **Check key**.
+3. In the app, open **Settings**, paste the key, and click **Check key**.
 
-The key is stored only on the iPad, not in this repo.
+The key is stored only on that device or browser, not in this repo or in backups.
 
 ## Milestones
 
