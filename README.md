@@ -9,13 +9,15 @@ There are two versions in this repo:
 
 Both use the same records (parts, storage locations, sets), so a backup from one can later be loaded into the other.
 
-## Open the web app on Windows
+## Open the web app
 
-1. Get the files: on GitHub, open this repo, choose **Code › Download ZIP**, and unzip it. (Or clone it with Git or GitHub Desktop, which makes updates easier.)
-2. Open the `web` folder and double-click **index.html**. It opens in Edge or Chrome. No server or install needed.
-3. Bookmark it. To update later, download or pull again into the same folder; your collection stays in the browser.
+The web app is published with GitHub Pages at **https://drfredrick73.github.io/brick-catalog/**. Open it in Edge, Chrome, or Safari (on the iPad too) and bookmark it. Every change pushed to `main` republishes it within a minute or two; refresh to get it. You can follow each publish in the repo's **Actions** tab.
 
-Your collection is saved in that browser on that computer. Use **Settings › Download backup** now and then: clearing browsing data erases the collection, and the backup file restores it or moves it to another computer.
+One-time setup (already done if the link works): in the repo's **Settings › Pages**, set **Source** to **GitHub Actions**. Pages on a private repo needs a paid GitHub plan; otherwise the repo has to be public.
+
+You can also run it without the internet address: open `web/index.html` from a copy of the repo.
+
+Your collection is saved in the browser you use, separately for each device and for each address (the Pages link and a local copy don't share data). Use **Settings › Download backup** now and then: clearing browsing data erases the collection, and the backup file restores it or moves it to another browser or device.
 
 ## Open the iPad app
 
