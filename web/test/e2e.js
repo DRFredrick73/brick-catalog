@@ -28,6 +28,8 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
       return json({ count: 4, next: null, results: [row(3, '3001', 'Brick 2 x 4', 5, 'Red', 'C91A09', 1, true), row(4, '3004', 'Brick 1 x 2', 0, 'Black', '05131D', 3, false)] });
     if (u.pathname.endsWith('/sets/6080-1/parts/'))
       return json({ count: 4, next: 'https://rebrickable.com/api/v3/lego/sets/6080-1/parts/?page=2&page_size=1000&inc_minifig_parts=1', results: [row(1, '3001', 'Brick 2 x 4', 5, 'Red', 'C91A09', 4, false), row(2, '3001', 'Brick 2 x 4', 5, 'Red', 'C91A09', 2, false)] });
+    if (u.pathname === '/api/v3/lego/parts/3069b/colors/2/') return json({ color_id: 2, color_name: 'Green', part_img_url: 'https://cdn.rebrickable.com/media/3069b-green.png' });
+    if (u.pathname === '/api/v3/lego/parts/3001/colors/2/') return json({ color_id: 2, color_name: 'Green', part_img_url: 'https://cdn.rebrickable.com/media/3001-green.png' });
     if (u.pathname === '/api/v3/lego/parts/3069b/') return json({ part_num: '3069b', name: 'Tile 1 x 2 with Groove', part_img_url: img });
     if (u.pathname.startsWith('/api/v3/lego/parts/')) return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"detail":"Not found."}' });
     if (u.pathname === '/api/v3/lego/colors/') return json({ count: 3, next: null, results: [{ id: -1, name: '[Unknown]', rgb: '0033B2' }, { id: 5, name: 'Red', rgb: 'C91A09' }, { id: 2, name: 'Green', rgb: '237841' }] });
@@ -149,12 +151,31 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.fill('#f-color', 'green');
   await page.waitForSelector('#f-swatch .swatch');
   check(true, 'color swatch shows for a known color');
+  await page.waitForFunction(() => /3069b-green/.test(document.querySelector('#f-img').src));
+  check(true, 'picture switches to the chosen color');
   await page.click('#part-form button[type=submit]');
   await page.fill('#q', 'groove');
   const grooveRow = await page.textContent('#parts-list .row');
+  check(/3069b-green/.test(await page.getAttribute('#parts-list .row img.thumb', 'src')), 'saved part keeps the color picture');
   check(/3069b · Green/.test(grooveRow) && await page.isVisible('#parts-list .row img.thumb') && await page.isVisible('#parts-list .row .swatch'),
     'saved part has Rebrickable color name, swatch, picture: ' + grooveRow);
   await page.fill('#q', '');
+  // A part added before color pictures existed gets fixed when opened
+  await page.evaluate(() => { const h = Store.addHolding({ partNumber: '3001', partName: 'Brick 2 x 4', colorID: 2, colorName: 'Green', colorRGB: '237841', imageURL: 'https://cdn.rebrickable.com/media/x.png', quantity: 1 }); window.__old = h.id; });
+  await page.evaluate(() => document.querySelector('#parts-list .row[data-id="' + window.__old + '"]').click());
+  await page.waitForFunction(() => Store.data.holdings.find(h => h.id === window.__old).imageURL.includes('3001-green'));
+  check(true, 'old part picture fixed on open');
+  await page.click('#f-cancel');
+  await page.evaluate(() => Store.deleteHolding(window.__old));
+  // A color Rebrickable has no picture for says so
+  await page.click('#add-part');
+  await page.fill('#f-number', '3069b');
+  await page.waitForFunction(() => /from Rebrickable|collection/.test(document.querySelector('#f-status').textContent));
+  await page.fill('#f-color', 'Red');
+  await page.waitForFunction(() => /no picture of this part in Red/.test(document.querySelector('#f-status').textContent));
+  check(true, 'missing color picture explained');
+  await page.click('#f-cancel');
+
   // Unknown number: says so, keeps what you typed
   await page.click('#add-part');
   await page.fill('#f-name', 'My odd piece');

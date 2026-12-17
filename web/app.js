@@ -242,27 +242,64 @@
           if (!n) { status(""); return; }
           var same = Store.data.holdings.filter(function (x) { return x.partNumber.toLowerCase() === n.toLowerCase() && x !== h; });
           var known = same.find(function (x) { return x.imageURL; }) || same[0];
-          if (known) { fill(known.partName, known.imageURL, "✓ " + known.partName + " (from your collection)"); return; }
+          if (known) { fill(known.partName, known.imageURL, "✓ " + known.partName + " (from your collection)"); colorImage(); return; }
           var key = Store.getSetting("apiKey", "");
           if (!key) { showImage(""); status("Add your Rebrickable API key in Settings to fill this in automatically."); return; }
           status("Looking up " + n + "…");
           Rebrickable.getPart(n, key).then(function (p) {
             if (numberEl.value.trim().toLowerCase() !== n.toLowerCase()) return; // typed something else meanwhile
             fill(p.name, p.imageURL, "✓ " + p.name + " (from Rebrickable)");
+            colorImage();
           }).catch(function (err) {
             if (numberEl.value.trim().toLowerCase() !== n.toLowerCase()) return;
             showImage("");
             status(err.message, err.code !== "notFound");
           });
         }
+        // Part number + color -> the picture of the part in that color.
+        // Parts imported from sets already have one, so they start as "looked up".
+        var lastColorKey = h && h.source !== "loose" ? h.partNumber.toLowerCase() + "|" + h.colorID : null;
+        function colorImage() {
+          var n = numberEl.value.trim();
+          var c = findColor(colors, colorEl.value);
+          if (!n || !c) return;
+          var k = n.toLowerCase() + "|" + c.id;
+          if (k === lastColorKey) return;
+          lastColorKey = k;
+          var current = function () {
+            var cc = findColor(colors, colorEl.value);
+            return cc && numberEl.value.trim().toLowerCase() + "|" + cc.id === k;
+          };
+          var owned = Store.data.holdings.find(function (x) {
+            return x !== h && x.colorID === c.id && x.imageURL && x.partNumber.toLowerCase() === n.toLowerCase();
+          });
+          if (owned) { showImage(owned.imageURL); return; }
+          var key = Store.getSetting("apiKey", "");
+          if (!key) return;
+          Rebrickable.getPartColorImage(n, c.id, key).then(function (url) {
+            if (!current() || !url) return;
+            showImage(url);
+            // Opening an existing part with nothing changed: save the better picture right away.
+            if (h && h.partNumber.toLowerCase() === n.toLowerCase() && h.colorID === c.id && h.imageURL !== url) {
+              h.imageURL = url;
+              Store.updateHolding(h.id, { imageURL: url });
+            }
+          }).catch(function (err) {
+            if (!current()) return;
+            if (err.code === "notFound") status("Rebrickable has no picture of this part in " + c.name + ", so another color is shown.");
+          });
+        }
+
         on(numberEl, "input", function () { clearTimeout(timer); timer = setTimeout(lookUpPart, 600); });
         on(numberEl, "change", function () { clearTimeout(timer); lookUpPart(); });
-        on(colorEl, "input", drawSwatch);
+        var colorTimer = null;
+        on(colorEl, "input", function () { drawSwatch(); clearTimeout(colorTimer); colorTimer = setTimeout(colorImage, 400); });
 
         loadColors().then(function (list) {
           colors = list.sort(byName);
           $("#color-list", root).innerHTML = colors.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join("");
           drawSwatch();
+          colorImage(); // fixes the picture of a part added before this existed
         });
         drawSwatch();
 
