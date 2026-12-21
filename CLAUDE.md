@@ -15,6 +15,12 @@ Milestones are listed in README.md.
 - The owner tests on the live Pages site, on Windows (and iPad Safari).
 - **Push tested changes straight to `main`**: no feature branches and no asking before merging. Pushing to `main` publishes the site.
 - Explain things in plain language; the owner isn't a developer.
+- The owner organizes the bins themselves. Never suggest or pick a location automatically (not by Rebrickable theme or anything else); bins have a name and the owner's own "what goes in it" text.
+
+## Data model notes
+- The parts list shows one line per part and color (`Store.groupKey`); each Holding is one place: a location, or inside a complete set.
+- A set is `complete` (its pieces stay with it, `Store.placeOf` says "in set") or `parted` (its pieces are in bins). A part can be in both kinds of place at once.
+- Adding loose parts to a bin that already has that part and color adds to that entry (`Store.addLoose`).
 
 ## Before pushing web changes
 - Run the end-to-end test: `NODE_PATH=$(npm root -g) node web/test/e2e.js <screenshot folder>`. Every line must be `ok:`.

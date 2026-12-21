@@ -2,7 +2,11 @@
 // Records use the same fields as the Swift app's models (Models.swift):
 //   Holding: one kind of part, in one color, in one place
 //   StorageLocation: a bin, drawer, box, or shelf
-//   LegoSet: a whole set; its parts are Holdings whose source is the set number
+//   LegoSet: a whole set; its parts are Holdings whose source is the set number.
+//     status "complete": built or boxed, its parts stay with the set (their locationID is unused)
+//     status "parted": taken apart, its parts are in bins like any others
+// Fields added after the Swift app (port them there): StorageLocation.purpose,
+// LegoSet.status and .locationID.
 
 var Store = (function () {
   var KEY = "brickcatalog.v1";
@@ -37,7 +41,11 @@ var Store = (function () {
   function normalize(d) {
     var out = empty();
     out.locations = (d.locations || []).map(function (l) {
-      return { id: l.id || uid(), name: String(l.name || "Unnamed"), details: String(l.details || "") };
+      return {
+        id: l.id || uid(), name: String(l.name || "Unnamed"), details: String(l.details || ""),
+        // What the owner keeps there, in their own words ("City", "wheels and axles").
+        purpose: String(l.purpose || "")
+      };
     });
     out.holdings = (d.holdings || []).map(function (h) {
       return {
@@ -57,6 +65,12 @@ var Store = (function () {
       };
     });
     out.sets = (d.sets || []).map(function (s) {
+      var status = s.status === "complete" || s.status === "parted" ? s.status : null;
+      if (!status) {
+        // Saved before sets had a status: a set whose parts were put in a bin was taken apart.
+        status = out.holdings.some(function (h) { return h.source === String(s.setNumber) && h.locationID; })
+          ? "parted" : "complete";
+      }
       return {
         id: s.id || uid(),
         setNumber: String(s.setNumber),
@@ -67,6 +81,9 @@ var Store = (function () {
         imageURL: String(s.imageURL || ""),
         copies: Math.max(1, parseInt(s.copies, 10) || 1),
         includesSpares: !!s.includesSpares,
+        status: status,
+        // Where a complete set is kept (a shelf, a box). Unused when parted out.
+        locationID: s.locationID || null,
         addedAt: s.addedAt || now()
       };
     });
@@ -93,6 +110,44 @@ var Store = (function () {
     save();
     return h;
   }
+  // Adds loose parts. If the same part, in the same color, is already loose in the same
+  // location, its count goes up instead of making a second entry.
+  // Returns { holding, merged }.
+  function addLoose(fields) {
+    var probe = normalize({ holdings: [Object.assign({ source: "loose" }, fields)] }).holdings[0];
+    var same = data.holdings.find(function (h) {
+      return h.source === "loose" && h.locationID === probe.locationID && groupKey(h) === groupKey(probe);
+    });
+    if (same) {
+      same.quantity += probe.quantity;
+      same.isEstimate = same.isEstimate || probe.isEstimate;
+      if (!same.imageURL) same.imageURL = probe.imageURL;
+      if (probe.notes && same.notes.indexOf(probe.notes) < 0) same.notes = same.notes ? same.notes + "\n" + probe.notes : probe.notes;
+      save();
+      return { holding: same, merged: true };
+    }
+    probe.source = "loose";
+    probe.addedAt = now();
+    data.holdings.push(probe);
+    save();
+    return { holding: probe, merged: false };
+  }
+
+  // Which entries count as the same part: same number and color.
+  function groupKey(h) {
+    var n = h.partNumber.trim().toLowerCase();
+    return h.colorID >= 0 ? n + "|" + h.colorID : n + "|name:" + h.colorName.trim().toLowerCase();
+  }
+
+  // Where an entry's pieces are: inside a complete set, or in a location (or nowhere yet).
+  function placeOf(h) {
+    if (h.source !== "loose") {
+      var set = data.sets.find(function (s) { return s.setNumber === h.source; });
+      if (set && set.status === "complete") return { set: set, locationID: set.locationID };
+    }
+    return { set: null, locationID: h.locationID };
+  }
+
   function updateHolding(id, fields) {
     var h = data.holdings.find(function (x) { return x.id === id; });
     if (h) { Object.assign(h, fields); save(); }
@@ -106,19 +161,23 @@ var Store = (function () {
   function addLocation(name) {
     name = String(name || "").trim();
     if (!name) return null;
-    var l = { id: uid(), name: name, details: "" };
+    var l = { id: uid(), name: name, details: "", purpose: "" };
     data.locations.push(l);
     save();
     return l;
   }
-  function renameLocation(id, name) {
+  function updateLocation(id, fields) {
     var l = data.locations.find(function (x) { return x.id === id; });
-    if (l && String(name).trim()) { l.name = String(name).trim(); save(); }
+    if (!l) return;
+    if (fields.name != null && String(fields.name).trim()) l.name = String(fields.name).trim();
+    if (fields.purpose != null) l.purpose = String(fields.purpose).trim();
+    save();
   }
   // Parts in a deleted location stay, with no location (like the Swift app's nullify rule).
   function deleteLocation(id) {
     data.locations = data.locations.filter(function (x) { return x.id !== id; });
     data.holdings.forEach(function (h) { if (h.locationID === id) h.locationID = null; });
+    data.sets.forEach(function (s) { if (s.locationID === id) s.locationID = null; });
     save();
   }
   function location(id) {
@@ -127,18 +186,27 @@ var Store = (function () {
 
   // ---- Sets ----
   // Adds one copy of a set. If it's already here, counts another copy and adds
-  // its parts to the ones already stored for that set. Returns the number of parts added.
-  function importSet(set, lines, includeSpares, locationID) {
-    var existingSet = data.sets.find(function (s) { return s.setNumber === set.setNumber; });
-    if (existingSet) {
-      existingSet.copies += 1;
+  // its parts to the ones already stored for that set (a copy follows the set's status).
+  // options: { status: "complete" | "parted", locationID } where locationID is the shelf
+  // for a complete set, or the bin its parts go in when parted out.
+  // Returns the number of parts added.
+  function importSet(set, lines, includeSpares, options) {
+    options = options || {};
+    var saved = data.sets.find(function (s) { return s.setNumber === set.setNumber; });
+    if (saved) {
+      saved.copies += 1;
     } else {
-      data.sets.push({
+      saved = {
         id: uid(), setNumber: set.setNumber, name: set.name, year: set.year,
         themeID: set.themeID, numParts: set.numParts, imageURL: set.imageURL || "",
-        copies: 1, includesSpares: !!includeSpares, addedAt: now()
-      });
+        copies: 1, includesSpares: !!includeSpares,
+        status: options.status === "parted" ? "parted" : "complete",
+        locationID: options.status === "parted" ? null : options.locationID || null,
+        addedAt: now()
+      };
+      data.sets.push(saved);
     }
+    var locationID = saved.status === "parted" ? options.locationID || null : null;
     var byKey = {};
     data.holdings.forEach(function (h) {
       if (h.source === set.setNumber) byKey[h.partNumber + "|" + h.colorID] = h;
@@ -182,14 +250,26 @@ var Store = (function () {
     data.sets = data.sets.filter(function (s) { return s.id !== id; });
     save();
   }
-  // Moves every part that came from a set into one location (null for none).
-  function moveSetParts(setNumber, locationID) {
+  // Takes a set apart: its parts go into one location (null for none) and count as being there.
+  function partOutSet(id, locationID) {
+    var set = data.sets.find(function (s) { return s.id === id; });
+    if (!set) return 0;
     var moved = 0;
     data.holdings.forEach(function (h) {
-      if (h.source === setNumber) { h.locationID = locationID || null; moved++; }
+      if (h.source === set.setNumber) { h.locationID = locationID || null; moved++; }
     });
+    set.status = "parted";
     save();
     return moved;
+  }
+  // Puts a set back together: its parts count as inside the set again, kept at locationID.
+  function markSetComplete(id, locationID) {
+    var set = data.sets.find(function (s) { return s.id === id; });
+    if (!set) return;
+    data.holdings.forEach(function (h) { if (h.source === set.setNumber) h.locationID = null; });
+    set.status = "complete";
+    set.locationID = locationID || null;
+    save();
   }
   function updateSet(id, fields) {
     var s = data.sets.find(function (x) { return x.id === id; });
@@ -226,8 +306,9 @@ var Store = (function () {
     get data() { return data; },
     load: load, onChange: function (f) { listeners.push(f); },
     addHolding: addHolding, updateHolding: updateHolding, deleteHolding: deleteHolding,
-    addLocation: addLocation, renameLocation: renameLocation, deleteLocation: deleteLocation, location: location,
-    importSet: importSet, deleteSet: deleteSet, moveSetParts: moveSetParts, updateSet: updateSet,
+    addLoose: addLoose, groupKey: groupKey, placeOf: placeOf,
+    addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
+    importSet: importSet, deleteSet: deleteSet, partOutSet: partOutSet, markSetComplete: markSetComplete, updateSet: updateSet,
     exportJSON: exportJSON, importJSON: importJSON,
     getSetting: getSetting, setSetting: setSetting,
     onError: null

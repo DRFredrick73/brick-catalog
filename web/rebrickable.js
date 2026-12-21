@@ -95,6 +95,19 @@ var Rebrickable = (function () {
     return out;
   }
 
+  // GET /lego/themes/, every page: [{ id, parentID, name }]. About 480 themes, many nested
+  // (for example "Police" under "City").
+  async function getThemes(apiKey, fetchImpl) {
+    var next = BASE + "themes/?page_size=1000";
+    var themes = [];
+    for (var pages = 0; next && pages < 10; pages++) {
+      var page = await get(next, apiKey, "Rebrickable's theme list wasn't found.", fetchImpl);
+      page.results.forEach(function (t) { themes.push({ id: t.id, parentID: t.parent_id || null, name: t.name }); });
+      next = page.next;
+    }
+    return themes;
+  }
+
   // GET /lego/colors/, every page. About 270 colors.
   async function getColors(apiKey, fetchImpl) {
     var next = BASE + "colors/?page_size=1000";
@@ -175,6 +188,7 @@ var Rebrickable = (function () {
     getPart: getPart,
     getPartColorImage: getPartColorImage,
     getPartColors: getPartColors,
+    getThemes: getThemes,
     getColors: getColors,
     getSetParts: getSetParts,
     consolidate: consolidate

@@ -90,18 +90,20 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.check('#spares');
   check(/10 pieces/.test(await page.textContent('.preview')), 'spares toggle adds 1');
   await page.uncheck('#spares');
-  await page.selectOption('#set-loc', { label: 'Garage shelf' });
+  check(await page.isChecked('input[name=mode][value=complete]'), 'new sets default to complete');
+  await page.check('input[name=mode][value=parted]');
+  await page.selectOption('#bin', { label: 'Garage shelf' });
   await page.screenshot({ path: out + '/02-lookup.png' });
   await page.click('#add-set');
   await page.waitForSelector('.detail');
-  check(/Parts from this set \(9\)/.test(await page.textContent('main')), 'set detail shows 7 parts');
+  check(/Parts from this set \(9\)/.test(await page.textContent('main')) && /Parted out/.test(await page.textContent('.status-box')), 'set detail: 9 parts, parted out');
   await page.screenshot({ path: out + '/03-detail.png', fullPage: true });
 
   // Second copy
   await page.click('a[href="#sets"]');
   await page.fill('#set-number', '6080-1'); await page.click('#lookup-btn');
   await page.waitForSelector('#add-set');
-  check(/Add another copy/.test(await page.textContent('#add-set')), 'offers another copy');
+  check(/Add another copy/.test(await page.textContent('#add-set')) && (await page.inputValue('#bin')) !== '', 'offers another copy, into a bin');
   await page.click('#add-set'); await page.waitForSelector('.detail');
   check(/Parts from this set \(18\)/.test(await page.textContent('main')), 'second copy doubles parts');
   check((await page.textContent('.stepper strong')) === '2', 'copies = 2');
@@ -171,10 +173,12 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.fill('#q', '');
   // A part added before color pictures existed gets fixed when opened
   await page.evaluate(() => { const h = Store.addHolding({ partNumber: '3001', partName: 'Brick 2 x 4', colorID: 2, colorName: 'Green', colorRGB: '237841', imageURL: 'https://cdn.rebrickable.com/media/x.png', quantity: 1 }); window.__old = h.id; });
-  await page.evaluate(() => document.querySelector('#parts-list .row[data-id="' + window.__old + '"]').click());
+  await page.evaluate(() => document.querySelector('#parts-list .row[data-id="3001|2"]').click());
+  await page.evaluate(() => document.querySelector('#part-places .row[data-id="' + window.__old + '"]').click());
   await page.waitForFunction(() => Store.data.holdings.find(h => h.id === window.__old).imageURL.includes('3001-green'));
   check(true, 'old part picture fixed on open');
   await page.click('#f-cancel');
+  await page.click('#p-close');
   await page.evaluate(() => Store.deleteHolding(window.__old));
   // A color Rebrickable has no picture for says so
   await page.click('#add-part');
@@ -195,8 +199,9 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
 
   // Move a whole set's parts to a location
   await page.click('#tabs a[href="#sets"]'); await page.click('.card');
-  await page.selectOption('#move-loc', { label: 'Bin 1' });
-  await page.click('#move-btn');
+  await page.click('#part-out');
+  await page.selectOption('#po-bin', { label: 'Bin 1' });
+  await page.click('#po-ok');
   await page.click('#tabs a[href="#parts"]');
   await page.selectOption('#loc-filter', { label: 'Bin 1' });
   check(/^418 of/.test(await page.textContent('#parts-title')), 'set parts moved to Bin 1: ' + await page.textContent('#parts-title'));
@@ -207,6 +212,79 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.fill('#set-number', '40866'); await page.click('#lookup-btn');
   await page.waitForSelector('#add-set');
   check(/no spare parts/.test(await page.textContent('.preview')) && !(await page.$('#spares')), 'no-spares message: ' + await page.textContent('.preview') + ' spares el: ' + !!(await page.$('#spares')));
+
+  // Keep it complete, kept on the garage shelf
+  await page.check('input[name=mode][value=complete]');
+  await page.selectOption('#shelf', { label: 'Garage shelf' });
+  await page.click('#add-set'); await page.waitForSelector('.detail');
+  check(/Complete/.test(await page.textContent('.status-box')) && (await page.$eval('#shelf', e => e.selectedOptions[0].textContent)) === 'Garage shelf',
+    'complete set kept on the garage shelf');
+
+  // One line per part and color, with a breakdown: 1 with no location + 3 inside the complete set
+  await page.click('#tabs a[href="#parts"]');
+  await page.fill('#q', 'groove');
+  check((await page.$$('#parts-list .row')).length === 1 && (await page.textContent('#parts-list .row .qty')) === '4', 'one line, 4 in total');
+  check(/In set 40866-1/.test(await page.textContent('#parts-list .row')), 'line shows it is inside a set');
+  await page.click('#parts-list .row');
+  check((await page.$$('#part-places .row')).length === 2 && /3 inside complete sets/.test(await page.textContent('#dialog-body')),
+    'breakdown: two places, split line: ' + await page.textContent('#dialog-body .muted'));
+  await page.screenshot({ path: out + '/07-breakdown.png' });
+  // A piece inside a complete set can't be moved to a bin from here
+  await page.click('#part-places .row:has-text("In set 40866-1")');
+  check(!(await page.$('#f-loc')) && /part the set out/.test(await page.textContent('#dialog-body')), 'set pieces point to the set page to move them');
+  await page.click('#f-cancel');
+  check(await page.isVisible('#part-places'), 'cancel goes back to the breakdown');
+  // Add more of the same part to Bin 1, then more again: the second time adds to the first
+  await page.click('#p-add');
+  check((await page.inputValue('#f-number')) === '3069b' && (await page.inputValue('#f-color')) === 'Green', 'add more is pre-filled');
+  await page.fill('#f-qty', '5'); await page.selectOption('#f-loc', { label: 'Bin 1' });
+  await page.click('#part-form button[type=submit]');
+  await page.waitForSelector('#part-places');
+  check((await page.$$('#part-places .row')).length === 3 && /9 pieces/.test(await page.textContent('#dialog-body .big')), 'third place added, 9 in total');
+  await page.click('#p-add');
+  await page.fill('#f-qty', '2'); await page.selectOption('#f-loc', { label: 'Bin 1' });
+  await page.click('#part-form button[type=submit]');
+  await page.waitForSelector('#part-places');
+  check((await page.$$('#part-places .row')).length === 3 && /Added 2 to the 5 already in Bin 1/.test(await page.textContent('#toast')),
+    'same part in the same bin adds to it: ' + await page.textContent('#toast'));
+  await page.click('#p-close');
+  // Where filter: inside complete sets / one bin
+  await page.selectOption('#loc-filter', 'sets');
+  check((await page.textContent('#parts-list .row .qty')).startsWith('3') && /of 11/.test(await page.textContent('#parts-list .row .qty')),
+    'inside-sets filter shows 3 of 11: ' + await page.textContent('#parts-list .row .qty'));
+  await page.selectOption('#loc-filter', ''); await page.fill('#q', '');
+
+  // Part the set out, then mark it complete again
+  await page.click('#tabs a[href="#sets"]'); await page.click('.card:has-text("Small Set")');
+  await page.click('#part-out'); await page.selectOption('#po-bin', { label: 'Bin 1' }); await page.click('#po-ok');
+  check(/Parted out/.test(await page.textContent('.status-box')) && /in Bin 1/.test(await page.textContent('.status-box')), 'set parted out into Bin 1');
+  await page.click('#rebuild'); await page.click('#rb-ok');
+  check(/Complete/.test(await page.textContent('.status-box')), 'set complete again');
+  await page.click('#tabs a[href="#parts"]'); await page.fill('#q', 'groove'); await page.click('#parts-list .row');
+  check(/3 inside complete sets/.test(await page.textContent('#dialog-body')), 'pieces back inside the set');
+  await page.click('#p-close'); await page.fill('#q', '');
+
+  // What goes in a bin: shown on the location and in the Where filter
+  await page.click('#tabs a[href="#locations"]');
+  await page.click('#loc-list .row:has-text("Bin 1") [data-edit]');
+  await page.fill('#l-purpose', 'City pieces'); await page.click('#l-form button[type=submit]');
+  check(/City pieces/.test(await page.textContent('#loc-list')), 'bin shows what goes in it');
+  check(!(await page.$('#l-theme')), 'no Rebrickable theme on bins');
+  await page.click('#tabs a[href="#parts"]');
+  await page.waitForSelector('#loc-filter');
+  const opts = await page.$$eval('#loc-filter option', o => o.map(x => x.textContent));
+  check(opts.includes('Bin 1 · City pieces'), 'Where filter shows it: ' + JSON.stringify(opts));
+  await page.screenshot({ path: out + '/08-parts-grouped.png' });
+
+  // Collections saved before sets had a status still open: a set with parts in a bin counts as parted out
+  await page.evaluate(() => localStorage.setItem('brickcatalog.v1', JSON.stringify({ version: 1, locations: [{ id: 'L1', name: 'Old bin' }],
+    sets: [{ id: 'S1', setNumber: '1-1', name: 'Parted', copies: 1 }, { id: 'S2', setNumber: '2-1', name: 'Boxed', copies: 1 }],
+    holdings: [{ id: 'H1', partNumber: '3001', partName: 'Brick', colorID: 5, colorName: 'Red', quantity: 2, source: '1-1', locationID: 'L1' },
+      { id: 'H2', partNumber: '3001', partName: 'Brick', colorID: 5, colorName: 'Red', quantity: 3, source: '2-1', locationID: null }] })));
+  await page.reload();
+  check(await page.evaluate(() => Store.data.sets.map(s => s.status).join()) === 'parted,complete', 'old sets get a status');
+  check((await page.textContent('#parts-list .row .qty')) === '5' && /Old bin/.test(await page.textContent('#parts-list .row')) &&
+    /In set 2-1/.test(await page.textContent('#parts-list .row')), 'old data shows as one line with both places');
 
   // Narrow screen
   await page.setViewportSize({ width: 390, height: 844 });

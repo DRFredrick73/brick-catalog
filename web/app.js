@@ -9,7 +9,7 @@
   var PAGE = 200; // rows drawn at a time in long lists
 
   var partsState = { q: "", locationID: "", source: "", shown: PAGE };
-  var lookup = { number: "", phase: "idle", set: null, rows: [], error: "", includeSpares: false, locationID: "" };
+  var lookup = null; // set up by newLookup() below
 
   // ---------- helpers ----------
   function esc(v) {
@@ -39,9 +39,10 @@
       ? '<span class="swatch" style="background:#' + esc(rgb.replace("#", "")) + '"></span>' : "";
   }
   function locationOptions(selectedID, extra) {
-    var opts = (extra || '<option value="">No location</option>');
+    var opts = extra != null ? extra : '<option value="">No location</option>';
     return opts + Store.data.locations.slice().sort(byName).map(function (l) {
-      return '<option value="' + esc(l.id) + '"' + (l.id === selectedID ? " selected" : "") + ">" + esc(l.name) + "</option>";
+      return '<option value="' + esc(l.id) + '"' + (l.id === selectedID ? " selected" : "") + ">" + esc(l.name) +
+        (l.purpose ? " · " + esc(l.purpose) : "") + "</option>";
     }).join("");
   }
   function byName(a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); }
@@ -74,29 +75,97 @@
   }
   window.addEventListener("hashchange", function () { route(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
 
-  // ---------- Parts ----------
-  function filteredHoldings() {
-    var q = partsState.q.trim().toLowerCase();
-    return Store.data.holdings.filter(function (h) {
-      if (partsState.locationID === "none" && h.locationID) return false;
-      if (partsState.locationID && partsState.locationID !== "none" && h.locationID !== partsState.locationID) return false;
-      if (partsState.source && h.source !== partsState.source) return false;
-      if (!q) return true;
-      return h.partName.toLowerCase().indexOf(q) >= 0 || h.partNumber.toLowerCase().indexOf(q) >= 0 ||
-        h.colorName.toLowerCase().indexOf(q) >= 0;
-    }).sort(function (a, b) { return a.addedAt < b.addedAt ? 1 : a.addedAt > b.addedAt ? -1 : 0; });
+  // ---------- Where pieces are ----------
+  // A short name for where an entry's pieces are: a location, or inside a complete set.
+  function placeLabel(h) {
+    var p = Store.placeOf(h);
+    if (p.set) return "In set " + p.set.setNumber;
+    var loc = Store.location(p.locationID);
+    return loc ? loc.name : "No location";
+  }
+  // Does an entry match the Location filter? "" all, "none", "sets" (inside complete sets), or a location id.
+  function matchesPlace(h, filter) {
+    if (!filter) return true;
+    var p = Store.placeOf(h);
+    if (filter === "sets") return !!p.set;
+    if (filter === "none") return !p.set && !p.locationID;
+    return p.locationID === filter;
   }
 
+  // ---------- Parts ----------
+  // One group per part and color, holding every entry for it (each bin, each set).
+  function partGroups() {
+    var byKey = {}, list = [];
+    Store.data.holdings.forEach(function (h) {
+      var k = Store.groupKey(h);
+      var g = byKey[k];
+      if (!g) {
+        g = byKey[k] = { key: k, partNumber: h.partNumber, partName: h.partName, colorName: h.colorName,
+          colorRGB: h.colorRGB, imageURL: "", holdings: [], total: 0, estimate: false, latest: "" };
+        list.push(g);
+      }
+      g.holdings.push(h);
+      g.total += h.quantity;
+      g.estimate = g.estimate || h.isEstimate;
+      if (!g.imageURL) g.imageURL = h.imageURL;
+      if (!g.colorRGB) g.colorRGB = h.colorRGB;
+      if (h.addedAt > g.latest) g.latest = h.addedAt;
+    });
+    return list;
+  }
+  function findGroup(key) {
+    return partGroups().find(function (g) { return g.key === key; }) || null;
+  }
+
+  // Groups that match the search and filters, each with the count that matches.
+  function filteredGroups() {
+    var q = partsState.q.trim().toLowerCase();
+    var out = [];
+    partGroups().forEach(function (g) {
+      if (q && g.partName.toLowerCase().indexOf(q) < 0 && g.partNumber.toLowerCase().indexOf(q) < 0 &&
+        g.colorName.toLowerCase().indexOf(q) < 0) return;
+      var hits = g.holdings.filter(function (h) {
+        return matchesPlace(h, partsState.locationID) && (!partsState.source || h.source === partsState.source);
+      });
+      if (!hits.length) return;
+      out.push({ group: g, shown: totalQty(hits) });
+    });
+    return out.sort(function (a, b) { return a.group.latest < b.group.latest ? 1 : a.group.latest > b.group.latest ? -1 : 0; });
+  }
+
+  function placeTags(holdings) {
+    var labels = [];
+    holdings.forEach(function (h) { var l = placeLabel(h); if (labels.indexOf(l) < 0) labels.push(l); });
+    var shown = labels.slice(0, 3).map(function (l) { return '<span class="tag">' + esc(l) + "</span>"; }).join("");
+    return shown + (labels.length > 3 ? '<span class="muted small">+' + (labels.length - 3) + " more</span>" : "");
+  }
+
+  function groupRow(item) {
+    var g = item.group;
+    return '<li class="row" tabindex="0" data-id="' + esc(g.key) + '">' +
+      img(g.imageURL, "thumb") +
+      '<div><div class="name">' + esc(g.partName) + '</div><div class="meta">' +
+      "<span>" + swatch(g.colorRGB) + esc(g.partNumber) + " · " + esc(g.colorName) + "</span>" +
+      placeTags(g.holdings) + "</div></div>" +
+      '<div class="qty">' + (g.estimate ? "~" : "") + num(item.shown) +
+      (item.shown !== g.total ? '<div class="muted small" style="font-weight:400">of ' + num(g.total) + "</div>" : "") +
+      "</div></li>";
+  }
+
+  // One entry, used in a set's part list.
   function holdingRow(h) {
-    var loc = Store.location(h.locationID);
     return '<li class="row" tabindex="0" data-id="' + esc(h.id) + '">' +
       img(h.imageURL, "thumb") +
       '<div><div class="name">' + esc(h.partName) + '</div><div class="meta">' +
       "<span>" + swatch(h.colorRGB) + esc(h.partNumber) + " · " + esc(h.colorName) + "</span>" +
-      (loc ? '<span class="tag">' + esc(loc.name) + "</span>" : "") +
-      (h.source !== "loose" ? '<span class="tag">Set ' + esc(h.source) + "</span>" : "") +
-      "</div></div>" +
+      '<span class="tag">' + esc(placeLabel(h)) + "</span></div></div>" +
       '<div class="qty">' + (h.isEstimate ? "~" : "") + num(h.quantity) + "</div></li>";
+  }
+
+  function placeFilterOptions(selected) {
+    var opt = function (v, label) { return '<option value="' + v + '"' + (selected === v ? " selected" : "") + ">" + label + "</option>"; };
+    return opt("", "Everywhere") + opt("sets", "Inside complete sets") + opt("none", "No location") +
+      locationOptions(selected, "");
   }
 
   function renderParts() {
@@ -113,10 +182,7 @@
       '<div class="head-row"><h1 id="parts-title"></h1><button class="primary" id="add-part">Add part</button></div>' +
       '<div class="bar">' +
       '<label class="grow">Search<input id="q" type="search" placeholder="Name, number, or color" value="' + esc(partsState.q) + '"></label>' +
-      '<label>Location<select id="loc-filter">' +
-      locationOptions(partsState.locationID, '<option value="">All locations</option><option value="none"' +
-        (partsState.locationID === "none" ? " selected" : "") + ">No location</option>") +
-      "</select></label>" +
+      '<label>Where<select id="loc-filter">' + placeFilterOptions(partsState.locationID) + "</select></label>" +
       (partsState.source ? '<button id="clear-source">Only set ' + esc(partsState.source) + " ✕</button>" : "") +
       "</div>" +
       '<ul class="list" id="parts-list"></ul><div id="parts-more"></div>';
@@ -128,20 +194,72 @@
   }
 
   function drawPartsList() {
-    var list = filteredHoldings();
+    var list = filteredGroups();
+    var shown = list.reduce(function (s, x) { return s + x.shown; }, 0);
     var filtering = partsState.q || partsState.locationID || partsState.source;
-    $("#parts-title").textContent = filtering
-      ? num(totalQty(list)) + " of " + num(totalQty(Store.data.holdings)) + " parts"
-      : num(totalQty(list)) + " parts";
+    $("#parts-title").textContent = num(shown) + (filtering ? " of " + num(totalQty(Store.data.holdings)) : "") + " parts";
     var ul = $("#parts-list");
     ul.innerHTML = list.length
-      ? list.slice(0, partsState.shown).map(holdingRow).join("")
+      ? list.slice(0, partsState.shown).map(groupRow).join("")
       : '<li class="empty-state">Nothing matches.</li>';
-    bindRows(ul, function (id) { editHolding(id); });
+    bindRows(ul, openPart);
     var more = $("#parts-more");
     more.innerHTML = list.length > partsState.shown
       ? '<button class="more" id="show-more">Show more (' + num(list.length - partsState.shown) + " left)</button>" : "";
     on($("#show-more"), "click", function () { partsState.shown += PAGE; drawPartsList(); });
+  }
+
+  // A part in one color: its total, and where those pieces are.
+  function openPart(key) {
+    var g = findGroup(key);
+    if (!g) { closeDialog(); return; }
+    var rows = g.holdings.slice().sort(function (a, b) { return b.quantity - a.quantity; });
+    var biggest = Math.max.apply(null, rows.map(function (h) { return h.quantity; }).concat([1]));
+    openDialog(
+      '<div style="display:grid;grid-template-columns:96px minmax(0,1fr);gap:16px;align-items:center">' +
+      img(g.imageURL, "thumb big-thumb") +
+      "<div><h2 style=\"margin:0\">" + esc(g.partName) + "</h2>" +
+      '<div class="muted">' + swatch(g.colorRGB) + esc(g.partNumber) + " · " + esc(g.colorName) + "</div>" +
+      '<div class="big">' + (g.estimate ? "~" : "") + num(g.total) + (g.total === 1 ? " piece" : " pieces") + "</div>" +
+      splitLine(g.holdings) + "</div></div>" +
+      "<h3 style=\"margin:0\">Where they are</h3>" +
+      '<ul class="list" id="part-places">' + rows.map(function (h) {
+        var p = Store.placeOf(h);
+        var loc = Store.location(p.locationID);
+        var sub = p.set ? esc(p.set.name) + (loc ? " · kept at " + esc(loc.name) : "") + " (complete set)"
+          : (h.source !== "loose" ? "From set " + esc(h.source) : "Loose") + (loc && loc.purpose ? " · " + esc(loc.purpose) : "");
+        return '<li class="row place-row" tabindex="0" data-id="' + esc(h.id) + '">' +
+          '<div><div class="name">' + esc(placeLabel(h)) + '</div><div class="meta">' + sub + "</div>" +
+          '<div class="bar-track"><div class="bar-fill" style="width:' + Math.max(3, Math.round(100 * h.quantity / biggest)) + '%"></div></div></div>' +
+          '<div class="qty">' + (h.isEstimate ? "~" : "") + num(h.quantity) + "</div></li>";
+      }).join("") + "</ul>" +
+      '<p class="muted small" style="margin:0">Click a place to change its count, move it, or add notes.</p>' +
+      '<div class="actions"><button id="p-close">Close</button><button class="primary" id="p-add">Add more of this part</button></div>',
+      function (root) {
+        on($("#p-close", root), "click", closeDialog);
+        bindRows($("#part-places", root), function (id) { editHolding(id, null, function () { openPart(key); }); });
+        on($("#p-add", root), "click", function () {
+          var first = g.holdings[0];
+          editHolding(null, {
+            partNumber: first.partNumber, partName: first.partName, colorName: first.colorName,
+            colorID: first.colorID, colorRGB: first.colorRGB, imageURL: g.imageURL
+          }, function () { openPart(key); });
+        });
+      });
+  }
+
+  // "20 in bins · 4 inside complete sets", when a part is in both kinds of place.
+  function splitLine(holdings) {
+    var inSets = 0, loose = 0, nowhere = 0;
+    holdings.forEach(function (h) {
+      var p = Store.placeOf(h);
+      if (p.set) inSets += h.quantity; else if (p.locationID) loose += h.quantity; else nowhere += h.quantity;
+    });
+    var parts = [];
+    if (loose) parts.push(num(loose) + " in bins");
+    if (inSets) parts.push(num(inSets) + " inside complete sets");
+    if (nowhere) parts.push(num(nowhere) + " with no location");
+    return parts.length > 1 ? '<div class="muted">' + parts.join(" · ") + "</div>" : "";
   }
 
   function bindRows(root, fn) {
@@ -184,10 +302,14 @@
     return colors.find(function (c) { return c.name.toLowerCase() === n; }) || null;
   }
 
-  function editHolding(id) {
+  // Edit one entry (id), or add loose parts (no id), optionally pre-filled (prefill).
+  // back: what to show when done, instead of just closing (the part's breakdown).
+  function editHolding(id, prefill, back) {
     var h = id ? Store.data.holdings.find(function (x) { return x.id === id; }) : null;
-    var v = h || { partNumber: "", partName: "", colorName: "", colorID: -1, colorRGB: "", imageURL: "", quantity: 1,
-      isEstimate: false, locationID: "", notes: "", source: "loose" };
+    var v = h || Object.assign({ partNumber: "", partName: "", colorName: "", colorID: -1, colorRGB: "", imageURL: "", quantity: 1,
+      isEstimate: false, locationID: "", notes: "", source: "loose" }, prefill || {}, { quantity: 1, notes: "", isEstimate: false });
+    var inSet = h ? Store.placeOf(h).set : null;
+    var done = function () { if (back) back(); else closeDialog(); };
     var colors = [];
     var imageURL = v.imageURL;
     var autoName = null;           // the name we filled in, so we only replace our own text
@@ -195,7 +317,8 @@
     var timer = null;
 
     openDialog(
-      '<h2>' + (h ? esc(h.partName) : "Add part") + "</h2>" +
+      '<h2>' + (h ? esc(h.partName) + ' <span class="muted" style="font-weight:500">· ' + esc(placeLabel(h)) + "</span>"
+        : prefill ? "Add more " + esc(v.partName) : "Add part") + "</h2>" +
       '<img id="f-img" alt="" style="max-height:140px;max-width:100%;object-fit:contain;background:#fff;border-radius:8px;justify-self:start"' +
         (imageURL ? ' src="' + esc(imageURL) + '"' : " hidden") + ">" +
       '<form id="part-form" class="grid2">' +
@@ -208,7 +331,10 @@
         (h ? "" : "Type the part number and the name and picture fill in.") + "</p>" +
       '<label style="grid-column:1/-1">Name<input id="f-name" value="' + esc(v.partName) + '" placeholder="for example Brick 2 x 4"></label>' +
       '<label>Quantity<input id="f-qty" type="number" min="0" max="100000" inputmode="numeric" value="' + esc(v.quantity) + '"></label>' +
-      '<label>Stored in<select id="f-loc">' + locationOptions(v.locationID) + "</select></label>" +
+      (inSet
+        ? '<p class="small" style="margin:0;align-self:end">Inside the complete set <strong>' + esc(inSet.name) +
+          "</strong>. To put these pieces in a bin, part the set out on <a href=\"#set-" + esc(inSet.id) + "\">its page</a>.</p>"
+        : '<label>Stored in<select id="f-loc">' + locationOptions(v.locationID) + "</select></label>") +
       '<label class="check" style="grid-column:1/-1"><input id="f-est" type="checkbox"' + (v.isEstimate ? " checked" : "") + "> Rough estimate (“about 400”)</label>" +
       '<label style="grid-column:1/-1">Notes<textarea id="f-notes">' + esc(v.notes) + "</textarea></label>" +
       (h && h.source !== "loose" ? '<p class="muted small" style="grid-column:1/-1;margin:0">From set ' + esc(h.source) + "</p>" : "") +
@@ -329,9 +455,10 @@
         drawSwatch();
         if (v.partNumber) fetchPartColors(v.partNumber);
 
-        on($("#f-cancel", root), "click", closeDialog);
+        on($("#f-cancel", root), "click", done);
+        on($("a[href^='#set-']", root), "click", closeDialog);
         on($("#f-delete", root), "click", function (e) {
-          if (e.target.dataset.armed) { Store.deleteHolding(h.id); closeDialog(); toast("Part deleted."); return; }
+          if (e.target.dataset.armed) { Store.deleteHolding(h.id); done(); toast("Deleted."); return; }
           e.target.dataset.armed = "1"; e.target.textContent = "Click again to delete";
         });
         on($("#part-form", root), "submit", function (e) {
@@ -349,15 +476,17 @@
             imageURL: imageURL,
             quantity: Math.min(qty, 100000),
             isEstimate: $("#f-est", root).checked,
-            locationID: $("#f-loc", root).value || null,
+            locationID: inSet ? h.locationID : $("#f-loc", root).value || null,
             notes: $("#f-notes", root).value
           };
           // Only Rebrickable's colors are allowed (or blank for Unknown), so every color has an id and a swatch.
           var match = findColor(colors, color);
-          var keepImported = h && h.colorID >= 0 && color === h.colorName;
+          var known = h || prefill;  // a color that already came from Rebrickable stays valid
+          var keepKnown = known && known.colorID >= 0 && color === known.colorName;
           if (!color) { fields.colorName = "Unknown"; fields.colorID = -1; fields.colorRGB = ""; }
           else if (match) { fields.colorName = match.name; fields.colorID = match.id; fields.colorRGB = match.rgb; }
-          else if (!keepImported) {
+          else if (keepKnown) { fields.colorID = known.colorID; fields.colorRGB = known.colorRGB; }
+          else {
             showErr(colors.length
               ? "“" + color + "” isn't one of Rebrickable's colors. Pick one from the list, or leave it blank if you don't know it."
               : "Couldn't load Rebrickable's colors. Check the API key in Settings, or leave the color blank for now.");
@@ -367,13 +496,45 @@
           if (h) {
             Store.updateHolding(h.id, fields);
           } else {
-            Store.addHolding(Object.assign({ source: "loose" }, fields));
-            toast("Part added.");
+            var before = 0;
+            var result = Store.addLoose(fields);
+            before = result.holding.quantity - fields.quantity;
+            var where = Store.location(fields.locationID);
+            toast(result.merged
+              ? "Added " + num(fields.quantity) + " to the " + num(before) + " already in " + (where ? where.name : "no location") + "."
+              : "Part added.");
           }
-          closeDialog();
+          done();
         });
         function showErr(m) { var el = $("#f-error", root); el.textContent = m; el.hidden = false; }
       });
+  }
+
+  // ---------- Themes (Rebrickable's list, cached in this browser; only shown on sets) ----------
+  var themes = Store.getSetting("themes", null) || [];
+  var themesPromise = null;
+  function loadThemes() {
+    if (themes.length) return Promise.resolve(themes);
+    var key = Store.getSetting("apiKey", "");
+    if (!key) return Promise.resolve([]);
+    if (!themesPromise) {
+      themesPromise = Rebrickable.getThemes(key).then(function (t) {
+        themes = t;
+        Store.setSetting("themes", t);
+        return t;
+      }).catch(function () { themesPromise = null; return []; });
+    }
+    return themesPromise;
+  }
+  function theme(id) { return themes.find(function (t) { return t.id === id; }) || null; }
+  // A theme and the themes it sits under, closest first: Police, City.
+  function themeChain(id) {
+    var chain = [], t = theme(id);
+    while (t && chain.length < 10) { chain.push(t); t = t.parentID ? theme(t.parentID) : null; }
+    return chain;
+  }
+  function themePath(id) {
+    return themeChain(id).reverse().map(function (t) { return t.name; }).join(" › ");
   }
 
   // ---------- Sets ----------
@@ -396,12 +557,18 @@
     drawLookup();
   }
 
+  function statusTag(s) {
+    return s.status === "complete"
+      ? '<span class="tag status-complete">Complete</span>' : '<span class="tag">Parted out</span>';
+  }
+
   function setCard(s) {
     return '<button class="card" data-id="' + esc(s.id) + '">' +
       (s.imageURL ? '<img loading="lazy" alt="" src="' + esc(s.imageURL) + '" onerror="this.style.visibility=\'hidden\'">' : '<div class="noimg">no picture</div>') +
       '<div class="body"><strong>' + esc(s.name) + "</strong>" +
       '<span class="muted small">' + esc(s.setNumber) + " · " + esc(s.year) + " · " + num(s.numParts) + " pieces</span>" +
-      (s.copies > 1 ? '<span class="copies">×' + s.copies + " copies</span>" : "") + "</div></button>";
+      '<span class="meta" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' + statusTag(s) +
+      (s.copies > 1 ? '<span class="copies">×' + s.copies + " copies</span>" : "") + "</span></div></button>";
   }
 
   async function doLookup() {
@@ -414,6 +581,7 @@
     try {
       var set = await Rebrickable.getSet(number, key);
       var rows = await Rebrickable.getSetParts(set.setNumber, key);
+      await loadThemes();
       lookup.set = set; lookup.rows = rows; lookup.phase = "found";
     } catch (err) {
       lookup.phase = "failed"; lookup.error = err.message;
@@ -439,17 +607,37 @@
     var pieces = totalQty(lines);
     var spareCount = totalQty(lookup.rows.filter(function (r) { return r.isSpare; }));
     var owned = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber; });
+    var mode = owned ? owned.status : lookup.mode;
+    var path = themePath(set.themeID);
+
+    var placeHTML;
+    if (owned) {
+      placeHTML = "<p style=\"margin:0\">You already have " + (owned.copies === 1 ? "this set" : owned.copies + " copies") +
+        ". Adding it again counts another copy and adds its parts. It's " +
+        (owned.status === "complete" ? "a complete set, so the new pieces stay with it.</p>" : "parted out, so choose the bin for the new pieces.</p>") +
+        (owned.status === "parted" ? '<label>Bin for the pieces<select id="bin">' + locationOptions(lookup.binID) + "</select></label>" : "");
+    } else {
+      placeHTML =
+        '<fieldset class="choice"><legend>What happens to it?</legend>' +
+        '<label class="check"><input type="radio" name="mode" value="complete"' + (mode === "complete" ? " checked" : "") + "> " +
+        "<span><strong>Keep it complete</strong><br><span class=\"muted small\">Built or in its box. The pieces count in your collection and stay with the set.</span></span></label>" +
+        (mode === "complete" ? '<label class="indent">Kept at (optional)<select id="shelf">' + locationOptions(lookup.shelfID) + "</select></label>" : "") +
+        '<label class="check"><input type="radio" name="mode" value="parted"' + (mode === "parted" ? " checked" : "") + "> " +
+        "<span><strong>Part it out into a bin</strong><br><span class=\"muted small\">Taken apart and mixed in with other pieces.</span></span></label>" +
+        (mode === "parted" ? '<label class="indent">Bin<select id="bin">' + locationOptions(lookup.binID) + "</select></label>" : "") +
+        "</fieldset>";
+    }
+
     box.innerHTML =
       '<div class="preview">' + (set.imageURL ? '<img alt="" src="' + esc(set.imageURL) + '">' : "") +
       '<div class="facts"><div class="big">' + esc(set.name) + "</div>" +
-      '<div class="muted">' + esc(set.setNumber) + " · " + esc(set.year) + " · " + num(pieces) + " pieces in " + num(lines.length) + " kinds</div>" +
-      (owned ? "<p style=\"margin:0\">You already have " + (owned.copies === 1 ? "this set" : owned.copies + " copies") +
-        ". Adding it again counts another copy and adds its parts.</p>" : "") +
+      '<div class="muted">' + esc(set.setNumber) + " · " + esc(set.year) + (path ? " · " + esc(path) : "") + " · " +
+        num(pieces) + " pieces in " + num(lines.length) + " kinds</div>" +
       (spareCount
         ? '<label class="check"><input type="checkbox" id="spares"' + (lookup.includeSpares ? " checked" : "") + "> Include the " +
           num(spareCount) + " spare " + (spareCount === 1 ? "part" : "parts") + "</label>"
         : '<p class="muted small" style="margin:0">Rebrickable lists no spare parts for this set.</p>') +
-      '<label>Put the parts in<select id="set-loc">' + locationOptions(lookup.locationID) + "</select></label>" +
+      placeHTML +
       (lines.length ? '<div><button class="primary" id="add-set">' + (owned ? "Add another copy (" + num(pieces) + " parts)" : "Add set and " + num(pieces) + " parts") + "</button></div>"
         : '<p class="muted">Rebrickable lists no parts for this set.</p>') +
       "</div></div>" +
@@ -460,14 +648,24 @@
             esc(l.partNumber) + " · " + esc(l.colorName) + '</span></div></div><div class="qty">×' + num(l.quantity) + "</div></li>";
         }).join("") + "</ul></details>" : "");
     on($("#spares"), "change", function (e) { lookup.includeSpares = e.target.checked; drawLookup(); });
-    on($("#set-loc"), "change", function (e) { lookup.locationID = e.target.value; });
+    $all("input[name=mode]").forEach(function (r) { on(r, "change", function () { lookup.mode = r.value; drawLookup(); }); });
+    on($("#shelf"), "change", function (e) { lookup.shelfID = e.target.value; });
+    on($("#bin"), "change", function (e) { lookup.binID = e.target.value; });
     on($("#add-set"), "click", function () {
-      var added = Store.importSet(set, lines, lookup.includeSpares, lookup.locationID || null);
-      toast("Added " + set.name + " (" + num(added) + " parts).");
+      var parted = mode === "parted";
+      var added = Store.importSet(set, lines, lookup.includeSpares,
+        { status: mode, locationID: (parted ? lookup.binID : lookup.shelfID) || null });
+      var where = Store.location(parted ? lookup.binID : null);
+      toast("Added " + set.name + " (" + num(added) + " parts" + (where ? ", in " + where.name : "") + ").");
       var saved = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber; });
-      lookup = { number: "", phase: "idle", set: null, rows: [], error: "", includeSpares: false, locationID: lookup.locationID };
+      lookup = newLookup(lookup);
       location.hash = "set-" + saved.id;
     });
+  }
+
+  function newLookup(prev) {
+    return { number: "", phase: "idle", set: null, rows: [], error: "", includeSpares: false,
+      mode: prev ? prev.mode : "complete", shelfID: prev ? prev.shelfID : "", binID: prev ? prev.binID : "" };
   }
 
   // The location all of these parts share, or "" when they're spread out or have none.
@@ -481,30 +679,77 @@
     if (!s) { main.innerHTML = '<div class="empty-state"><h1>Set not found</h1><p><a href="#sets">Back to sets</a></p></div>'; return; }
     var parts = Store.data.holdings.filter(function (h) { return h.source === s.setNumber; })
       .sort(function (a, b) { return a.colorName.localeCompare(b.colorName) || a.partName.localeCompare(b.partName); });
+    var path = themePath(s.themeID);
+    var pieces = totalQty(parts);
+    var statusHTML;
+    if (s.status === "complete") {
+      statusHTML = '<section class="status-box"><h2>' + statusTag(s) + "</h2>" +
+        "<p>Built or in its box. Its " + num(pieces) + " pieces count in your collection and show as “In set " + esc(s.setNumber) + "”.</p>" +
+        '<div class="bar"><label class="grow">Kept at<select id="shelf">' + locationOptions(s.locationID, '<option value="">Not set</option>') + "</select></label>" +
+        '<button id="part-out">Part it out…</button></div></section>';
+    } else {
+      var common = Store.location(commonLocation(parts));
+      var spread = {};
+      parts.forEach(function (h) { spread[h.locationID || "none"] = true; });
+      statusHTML = '<section class="status-box"><h2>' + statusTag(s) + "</h2>" +
+        "<p>Taken apart. Its pieces are " + (common ? "in <strong>" + esc(common.name) + "</strong>"
+          : Object.keys(spread).length > 1 ? "spread over " + Object.keys(spread).length + " places" : "not in any location yet") + ".</p>" +
+        '<div class="bar"><button id="part-out">Move all its pieces to one bin…</button><button id="rebuild">It\'s complete again…</button></div></section>';
+    }
     main.innerHTML =
       '<p><a href="#sets">← Sets</a></p>' +
       '<div class="detail">' + (s.imageURL ? '<img alt="" src="' + esc(s.imageURL) + '">' : "") +
       "<div><h1>" + esc(s.name) + "</h1>" +
-      '<dl class="facts"><dt>Number</dt><dd>' + esc(s.setNumber) + "</dd><dt>Year</dt><dd>" + esc(s.year) +
+      '<dl class="facts"><dt>Number</dt><dd>' + esc(s.setNumber) + "</dd>" +
+      (path ? "<dt>Theme</dt><dd>" + esc(path) + "</dd>" : "") +
+      "<dt>Year</dt><dd>" + esc(s.year) +
       "</dd><dt>Pieces per copy</dt><dd>" + num(s.numParts) + "</dd><dt>Spares included</dt><dd>" + (s.includesSpares ? "Yes" : "No") +
       "</dd><dt>Copies</dt><dd><span class=\"stepper\"><button id=\"less\" aria-label=\"One fewer copy\"" + (s.copies <= 1 ? " disabled" : "") +
       ">−</button><strong>" + s.copies + "</strong><button id=\"more\" aria-label=\"One more copy\">+</button></span></dd></dl>" +
       '<p class="muted small">Changing copies here doesn\'t change part counts. To add the parts of another copy, look the set up again.</p>' +
-      '<p class="bar"><a href="https://rebrickable.com/sets/' + encodeURIComponent(s.setNumber) + '/">View on Rebrickable</a></p>' +
-      '<div class="bar"><label class="grow">Move all of this set\'s parts to<select id="move-loc">' +
-        locationOptions(commonLocation(parts)) + "</select></label>" +
-        '<button id="move-btn">Move</button></div>' +
-      '<div class="bar"><button id="show-parts">Show in parts list</button><button class="danger" id="delete-set">Delete set…</button></div>' +
+      statusHTML +
+      '<div class="bar"><a href="https://rebrickable.com/sets/' + encodeURIComponent(s.setNumber) + '/" style="align-self:center">View on Rebrickable</a>' +
+      '<button id="show-parts">Show in parts list</button><button class="danger" id="delete-set">Delete set…</button></div>' +
       "</div></div>" +
-      "<h2>Parts from this set (" + num(totalQty(parts)) + ")</h2>" +
+      "<h2>Parts from this set (" + num(pieces) + ")</h2>" +
       '<ul class="list" id="set-parts">' + parts.map(holdingRow).join("") + "</ul>";
     on($("#less"), "click", function () { Store.updateSet(s.id, { copies: Math.max(1, s.copies - 1) }); });
     on($("#more"), "click", function () { Store.updateSet(s.id, { copies: Math.min(99, s.copies + 1) }); });
-    on($("#move-btn"), "click", function () {
-      var locID = $("#move-loc").value || null;
-      var moved = Store.moveSetParts(s.setNumber, locID);
-      var loc = Store.location(locID);
-      toast("Moved " + num(moved) + " kinds of parts to " + (loc ? loc.name : "no location") + ".");
+    on($("#shelf"), "change", function (e) { Store.updateSet(s.id, { locationID: e.target.value || null }); toast("Saved."); });
+    on($("#part-out"), "click", function () {
+      (function () {
+        var pick = commonLocation(parts);
+        openDialog("<h2>" + (s.status === "complete" ? "Part out " : "Move the pieces of ") + esc(s.name) + "</h2>" +
+          "<p>All " + num(pieces) + " of its pieces go into one bin" + (s.status === "complete" ? ", and the set is marked as parted out" : "") + ".</p>" +
+          '<label>Bin<select id="po-bin">' + locationOptions(pick) + "</select></label>" +
+          '<div class="actions"><button id="po-cancel">Cancel</button><button class="primary" id="po-ok">Move the pieces</button></div>',
+          function (root) {
+            on($("#po-cancel", root), "click", closeDialog);
+            on($("#po-ok", root), "click", function () {
+              var locID = $("#po-bin", root).value || null;
+              closeDialog();
+              Store.partOutSet(s.id, locID);
+              var loc = Store.location(locID);
+              toast("Moved " + num(pieces) + " pieces to " + (loc ? loc.name : "no location") + ".");
+            });
+          });
+      })();
+    });
+    on($("#rebuild"), "click", function () {
+      openDialog("<h2>" + esc(s.name) + " is complete again</h2>" +
+        "<p>For when the set has been rebuilt or boxed up again. Its " + num(pieces) +
+        " pieces will count as inside the set instead of in bins.</p>" +
+        '<label>Kept at (optional)<select id="rb-shelf">' + locationOptions(s.locationID, '<option value="">Not set</option>') + "</select></label>" +
+        '<div class="actions"><button id="rb-cancel">Cancel</button><button class="primary" id="rb-ok">Mark as complete</button></div>',
+        function (root) {
+          on($("#rb-cancel", root), "click", closeDialog);
+          on($("#rb-ok", root), "click", function () {
+            var shelf = $("#rb-shelf", root).value || null;
+            closeDialog();
+            Store.markSetComplete(s.id, shelf);
+            toast(s.name + " is marked as complete.");
+          });
+        });
     });
     on($("#show-parts"), "click", function () {
       partsState = { q: "", locationID: "", source: s.setNumber, shown: PAGE };
@@ -528,43 +773,52 @@
   // ---------- Locations ----------
   function renderLocations() {
     var locs = Store.data.locations.slice().sort(byName);
-    var counts = {};
-    Store.data.holdings.forEach(function (h) { if (h.locationID) counts[h.locationID] = (counts[h.locationID] || 0) + h.quantity; });
+    var pieces = {}, kinds = {}, sets = {};
+    Store.data.holdings.forEach(function (h) {
+      var p = Store.placeOf(h);
+      if (!p.set && p.locationID) {
+        pieces[p.locationID] = (pieces[p.locationID] || 0) + h.quantity;
+        kinds[p.locationID] = (kinds[p.locationID] || 0) + 1;
+      }
+    });
+    Store.data.sets.forEach(function (s) {
+      if (s.status === "complete" && s.locationID) sets[s.locationID] = (sets[s.locationID] || 0) + 1;
+    });
     main.innerHTML =
       "<h1>Locations</h1>" +
-      '<form id="loc-form" class="bar"><label class="grow">New location<input id="loc-name" placeholder="like “Bin 3, garage shelf”" autocomplete="off"></label>' +
+      '<form id="loc-form" class="bar"><label class="grow">New location<input id="loc-name" placeholder="like “Bin A” or “Garage shelf”" autocomplete="off"></label>' +
+      '<label class="grow">What goes in it (optional)<input id="loc-purpose" placeholder="like “City pieces”" autocomplete="off"></label>' +
       '<button class="primary" type="submit">Add</button></form>' +
-      (locs.length ? '<ul class="list">' + locs.map(function (l) {
-        return '<li class="row" style="grid-template-columns:minmax(0,1fr) auto auto;cursor:default">' +
-          '<div class="name">' + esc(l.name) + "</div>" +
-          '<a href="#parts" data-show="' + esc(l.id) + '">' + num(counts[l.id] || 0) + " parts</a>" +
-          '<span class="bar" style="margin:0"><button data-rename="' + esc(l.id) + '">Rename</button>' +
+      (locs.length ? '<ul class="list" id="loc-list">' + locs.map(function (l) {
+        var tagText = l.purpose ? [l.purpose] : [];
+        return '<li class="row loc-row">' +
+          '<div><div class="name">' + esc(l.name) + '</div><div class="meta">' +
+          tagText.map(function (x) { return '<span class="tag">' + esc(x) + "</span>"; }).join("") +
+          "<span>" + num(pieces[l.id] || 0) + " pieces in " + num(kinds[l.id] || 0) + " kinds" +
+          (sets[l.id] ? " · " + sets[l.id] + " complete " + (sets[l.id] === 1 ? "set" : "sets") : "") + "</span></div></div>" +
+          '<span class="bar" style="margin:0"><a class="btn" href="#parts" data-show="' + esc(l.id) + '" style="text-decoration:none">Show</a>' +
+          '<button data-edit="' + esc(l.id) + '">Edit</button>' +
           '<button class="danger" data-delete="' + esc(l.id) + '">Delete</button></span></li>';
       }).join("") + "</ul>"
-        : '<p class="muted">No locations yet. Add the bins, drawers and boxes where parts live.</p>');
+        : '<p class="muted">No locations yet. Add the bins, drawers, boxes and shelves where parts and sets live.</p>');
     on($("#loc-form"), "submit", function (e) {
       e.preventDefault();
-      if (Store.addLocation($("#loc-name").value)) $("#loc-name").focus();
+      var l = Store.addLocation($("#loc-name").value);
+      if (l) {
+        Store.updateLocation(l.id, { purpose: e.target.querySelector("#loc-purpose").value });
+        var nameEl = $("#loc-name");
+        if (nameEl) nameEl.focus();
+      }
     });
     $all("[data-show]").forEach(function (a) {
       on(a, "click", function () { partsState = { q: "", locationID: a.dataset.show, source: "", shown: PAGE }; });
     });
-    $all("[data-rename]").forEach(function (b) {
-      on(b, "click", function () {
-        var l = Store.location(b.dataset.rename);
-        openDialog('<h2>Rename location</h2><form id="r-form" class="grid2"><label style="grid-column:1/-1">Name<input id="r-name" value="' + esc(l.name) + '"></label>' +
-          '<div class="actions" style="grid-column:1/-1"><button type="button" id="r-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
-          function (root) {
-            on($("#r-cancel", root), "click", closeDialog);
-            on($("#r-form", root), "submit", function (e) { e.preventDefault(); Store.renameLocation(l.id, $("#r-name", root).value); closeDialog(); });
-          });
-      });
-    });
+    $all("[data-edit]").forEach(function (b) { on(b, "click", function () { editLocation(b.dataset.edit); }); });
     $all("[data-delete]").forEach(function (b) {
       on(b, "click", function () {
         var l = Store.location(b.dataset.delete);
-        openDialog("<h2>Delete " + esc(l.name) + "?</h2><p>Its " + num(counts[l.id] || 0) +
-          " parts stay in the parts list, with no location.</p>" +
+        openDialog("<h2>Delete " + esc(l.name) + "?</h2><p>Its " + num(pieces[l.id] || 0) +
+          " pieces stay in the parts list, with no location." + (sets[l.id] ? " Complete sets kept there stay complete." : "") + "</p>" +
           '<div class="actions"><button id="x-cancel">Cancel</button><button class="primary" id="x-ok">Delete location</button></div>',
           function (root) {
             on($("#x-cancel", root), "click", closeDialog);
@@ -572,6 +826,23 @@
           });
       });
     });
+  }
+
+  function editLocation(id) {
+    var l = Store.location(id);
+    openDialog('<h2>Edit ' + esc(l.name) + "</h2>" +
+      '<form id="l-form" class="grid2">' +
+      '<label style="grid-column:1/-1">Name<input id="l-name" value="' + esc(l.name) + '"></label>' +
+      '<label style="grid-column:1/-1">What goes in it<input id="l-purpose" value="' + esc(l.purpose) + '" placeholder="like “City pieces” or “wheels and axles”"></label>' +
+      '<div class="actions" style="grid-column:1/-1"><button type="button" id="l-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
+      function (root) {
+        on($("#l-cancel", root), "click", closeDialog);
+        on($("#l-form", root), "submit", function (e) {
+          e.preventDefault();
+          Store.updateLocation(l.id, { name: $("#l-name", root).value, purpose: $("#l-purpose", root).value });
+          closeDialog();
+        });
+      });
   }
 
   // ---------- Settings ----------
@@ -638,6 +909,7 @@
   }
 
   // ---------- start ----------
+  lookup = newLookup();
   Store.load();
   Store.onChange(function () {
     // Redraw the current screen, keeping the scroll position.
