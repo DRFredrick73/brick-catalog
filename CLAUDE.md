@@ -3,6 +3,8 @@
 ## Project
 Brick Catalog: a family LEGO collection catalog. Two versions:
 - `web/`: the main app for now. Plain HTML/JS/CSS, no build step, no modules (it must also work opened from disk).
+  Layout previews `web/layout-a.html`, `-b`, `-c` (+ `web/layouts.css`, `LAYOUT` in app.js) are candidates for a new look;
+  same app and data. When the owner picks one, fold it into index.html/styles.css and remove the previews.
   Published to https://drfredrick73.github.io/brick-catalog/ by `.github/workflows/pages.yml` on every push to `main` that touches `web/`.
 - `BrickCatalog.swiftpm`: the iPad app (Swift Playgrounds, SwiftUI + SwiftData). Web features get ported here later.
   It can't be compiled in a cloud session; only Foundation-only files can be checked with the `swift` Docker image.

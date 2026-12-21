@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en" data-layout="c">
+<head>
+<!-- Layout preview: same app and same saved collection as index.html, different look. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brick Catalog · layout C · Inventory board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="layouts.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="#parts">
+      <svg viewBox="0 0 40 28" aria-hidden="true"><rect x="1" y="9" width="38" height="18" rx="2"/><rect x="5" y="3" width="10" height="7" rx="2"/><rect x="25" y="3" width="10" height="7" rx="2"/></svg>
+      Brick Catalog
+    </a>
+    <nav class="tabs" id="tabs">
+      <a href="#parts" data-view="parts">Parts</a>
+      <a href="#sets" data-view="sets">Sets</a>
+      <a href="#locations" data-view="locations">Locations</a>
+      <a href="#settings" data-view="settings">Settings</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap" id="main" tabindex="-1">
+  <p class="loading">Loading your collection…</p>
+</main>
+
+<dialog id="dialog"><div id="dialog-body"></div></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<footer class="wrap foot">
+  Part numbers, colors and set inventories come from <a href="https://rebrickable.com">Rebrickable</a>.
+  LEGO® is a trademark of the LEGO Group, which does not sponsor or endorse this app.
+</footer>
+
+<script src="rebrickable.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

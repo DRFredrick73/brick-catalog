@@ -127,6 +127,7 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 
 /* Part breakdown */
 .big-thumb { width: 96px; height: 96px; }
+.part-head { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; align-items: center; }
 .place-row, .loc-row { grid-template-columns: minmax(0, 1fr) auto; }
 .loc-row { cursor: default; }
 .loc-row:hover { background: none; }

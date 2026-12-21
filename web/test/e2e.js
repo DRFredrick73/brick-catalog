@@ -286,6 +286,51 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   check((await page.textContent('#parts-list .row .qty')) === '5' && /Old bin/.test(await page.textContent('#parts-list .row')) &&
     /In set 2-1/.test(await page.textContent('#parts-list .row')), 'old data shows as one line with both places');
 
+  // Layout previews (layout-a/b/c.html): same collection, different look
+  const layoutURL = k => 'file://' + path.resolve(__dirname, '..', 'layout-' + k + '.html');
+  for (const k of ['a', 'b', 'c']) {
+    await page.goto(layoutURL(k) + '#parts');
+    await page.waitForSelector('#parts-list .row');
+    check(/Layout preview/.test(await page.textContent('#preview-bar')), k + ': preview banner');
+    check((await page.$$('#parts-list .row')).length === 1 && /5/.test(await page.textContent('#parts-list .row')), k + ': part with its total');
+    if (k === 'a') {
+      check(/Old bin/.test(await page.textContent('#side-bins')), 'a: bins in the sidebar');
+      check(await page.isVisible('#dock #part-places'), 'a: breakdown docked beside the list');
+      check((await page.$$('#dock #part-places .row')).length === 2, 'a: dock lists both places');
+      await page.click('#chips [data-filter="sets"]');
+      check((await page.textContent('#parts-title')) === '3 of 5 parts', 'a: chip filters to complete sets');
+      await page.click('#side-bins [data-filter=""]').catch(() => {});
+      await page.click('#chips [data-filter=""]');
+    }
+    if (k === 'b') {
+      check((await page.$$('#bin-strip .tray')).length >= 3, 'b: bins shown as trays');
+      await page.click('#bin-strip [data-filter="sets"]');
+      check((await page.textContent('#parts-title')) === '3 of 5 parts', 'b: tray filters');
+      await page.click('#bin-strip [data-filter=""]');
+      await page.click('#parts-list .row');
+      check(await page.isVisible('dialog #part-places'), 'b: tile opens the breakdown');
+      await page.click('#p-close');
+    }
+    if (k === 'c') {
+      check(/Inside complete sets\s*3/.test(await page.textContent('#stats')), 'c: totals strip');
+      check(/Set 2-1 · complete 3/.test(await page.textContent('#parts-list')), 'c: where-chips with counts');
+      await page.click('#bin-strip .bincard');
+      check((await page.textContent('#parts-title')) === '2 of 5 parts', 'c: bin card filters');
+      await page.click('#parts-list .row');
+      check(await page.isVisible('dialog #part-places'), 'c: row opens the breakdown');
+      await page.click('#p-close');
+    }
+    await page.click('#tabs a[href="#sets"]');
+    check(!!(await page.waitForSelector('text=2 sets in the collection', { timeout: 5000 }).catch(() => null)), k + ': sets screen works');
+    await page.screenshot({ path: out + '/09-layout-' + k + '.png' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.click('#tabs a[href="#parts"]');
+    check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), k + ': no horizontal overflow at 390px');
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+  await page.goto(indexURL + '#parts');
+  await page.waitForSelector('#parts-list .row');
+
   // Narrow screen
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('#tabs a[href="#parts"]');

@@ -7,6 +7,8 @@
   var toastEl = document.getElementById("toast");
 
   var PAGE = 200; // rows drawn at a time in long lists
+  // Layout previews (layout-a.html, -b, -c) set <html data-layout>. The normal app has none.
+  var LAYOUT = document.documentElement.getAttribute("data-layout") || "";
 
   var partsState = { q: "", locationID: "", source: "", shown: PAGE };
   var lookup = null; // set up by newLookup() below
@@ -65,6 +67,7 @@
     $all("#tabs a").forEach(function (a) {
       if (a.dataset.view === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
+    if (LAYOUT) drawPreviewChrome();
     if (hash.indexOf("set-") === 0) return renderSetDetail(hash.slice(4));
     switch (hash) {
       case "sets": return renderSets();
@@ -178,15 +181,32 @@
       on($("#add-part"), "click", function () { editHolding(null); });
       return;
     }
+    var listHTML = LAYOUT === "c"
+      ? '<div class="table-wrap"><table class="t"><thead><tr><th></th><th>Part</th><th class="c-color">Color</th>' +
+        '<th>Where they are</th><th class="num">Total</th></tr></thead><tbody id="parts-list"></tbody></table></div>'
+      : '<ul class="' + (LAYOUT === "b" ? "tiles" : "list") + '" id="parts-list"></ul>';
     main.innerHTML =
-      '<div class="head-row"><h1 id="parts-title"></h1><button class="primary" id="add-part">Add part</button></div>' +
+      (LAYOUT === "c" ? '<div class="stats" id="stats"></div>' : "") +
+      (LAYOUT === "b" || LAYOUT === "c" ? '<div class="bin-strip" id="bin-strip"></div>' : "") +
+      '<div class="head-row"><h1 id="parts-title"></h1><button class="primary" id="add-part">' +
+      (LAYOUT ? "+ Add part" : "Add part") + "</button></div>" +
       '<div class="bar">' +
       '<label class="grow">Search<input id="q" type="search" placeholder="Name, number, or color" value="' + esc(partsState.q) + '"></label>' +
-      '<label>Where<select id="loc-filter">' + placeFilterOptions(partsState.locationID) + "</select></label>" +
+      (LAYOUT === "a" || LAYOUT === "b" ? "" :
+        '<label>Where<select id="loc-filter">' + placeFilterOptions(partsState.locationID) + "</select></label>") +
       (partsState.source ? '<button id="clear-source">Only set ' + esc(partsState.source) + " ✕</button>" : "") +
       "</div>" +
-      '<ul class="list" id="parts-list"></ul><div id="parts-more"></div>';
+      (LAYOUT === "a" ? '<div class="chips" id="chips"></div><div class="parts-split"><div>' : "") +
+      listHTML + '<div id="parts-more"></div>' +
+      (LAYOUT === "a" ? '</div><aside class="dock" id="dock" aria-label="Selected part"></aside></div>' : "");
     on($("#add-part"), "click", function () { editHolding(null); });
+    $all("#chips, #bin-strip").forEach(function (box) {
+      on(box, "click", function (e) {
+        var b = e.target.closest("[data-filter]");
+        if (!b) return;
+        partsState.locationID = b.dataset.filter; partsState.shown = PAGE; drawPartsList();
+      });
+    });
     on($("#q"), "input", function (e) { partsState.q = e.target.value; partsState.shown = PAGE; drawPartsList(); });
     on($("#loc-filter"), "change", function (e) { partsState.locationID = e.target.value; partsState.shown = PAGE; drawPartsList(); });
     on($("#clear-source"), "click", function () { partsState.source = ""; renderParts(); });
@@ -199,10 +219,13 @@
     var filtering = partsState.q || partsState.locationID || partsState.source;
     $("#parts-title").textContent = num(shown) + (filtering ? " of " + num(totalQty(Store.data.holdings)) : "") + " parts";
     var ul = $("#parts-list");
+    var rowFn = LAYOUT === "b" ? tileRow : LAYOUT === "c" ? tableRow : groupRow;
     ul.innerHTML = list.length
-      ? list.slice(0, partsState.shown).map(groupRow).join("")
+      ? list.slice(0, partsState.shown).map(rowFn).join("")
+      : LAYOUT === "c" ? '<tr><td colspan="5" class="empty-state">Nothing matches.</td></tr>'
       : '<li class="empty-state">Nothing matches.</li>';
     bindRows(ul, openPart);
+    if (LAYOUT) { drawPlaceFilters(); drawDock(); }
     var more = $("#parts-more");
     more.innerHTML = list.length > partsState.shown
       ? '<button class="more" id="show-more">Show more (' + num(list.length - partsState.shown) + " left)</button>" : "";
@@ -212,16 +235,21 @@
   // A part in one color: its total, and where those pieces are.
   function openPart(key) {
     var g = findGroup(key);
+    if (useDock()) { partsState.selected = key; closeDialog(); drawDock(); return; }
     if (!g) { closeDialog(); return; }
+    openDialog(partDetailHTML(g, false), function (root) { bindPartDetail(root, g, false); });
+  }
+
+  function partDetailHTML(g, docked) {
     var rows = g.holdings.slice().sort(function (a, b) { return b.quantity - a.quantity; });
     var biggest = Math.max.apply(null, rows.map(function (h) { return h.quantity; }).concat([1]));
-    openDialog(
-      '<div style="display:grid;grid-template-columns:96px minmax(0,1fr);gap:16px;align-items:center">' +
+    return '<div class="part-head">' +
       img(g.imageURL, "thumb big-thumb") +
       "<div><h2 style=\"margin:0\">" + esc(g.partName) + "</h2>" +
       '<div class="muted">' + swatch(g.colorRGB) + esc(g.partNumber) + " · " + esc(g.colorName) + "</div>" +
       '<div class="big">' + (g.estimate ? "~" : "") + num(g.total) + (g.total === 1 ? " piece" : " pieces") + "</div>" +
       splitLine(g.holdings) + "</div></div>" +
+      (LAYOUT ? stackedBar(rows) : "") +
       "<h3 style=\"margin:0\">Where they are</h3>" +
       '<ul class="list" id="part-places">' + rows.map(function (h) {
         var p = Store.placeOf(h);
@@ -229,23 +257,210 @@
         var sub = p.set ? esc(p.set.name) + (loc ? " · kept at " + esc(loc.name) : "") + " (complete set)"
           : (h.source !== "loose" ? "From set " + esc(h.source) : "Loose") + (loc && loc.purpose ? " · " + esc(loc.purpose) : "");
         return '<li class="row place-row" tabindex="0" data-id="' + esc(h.id) + '">' +
-          '<div><div class="name">' + esc(placeLabel(h)) + '</div><div class="meta">' + sub + "</div>" +
+          '<div><div class="name">' + (LAYOUT ? placeDot(h) : "") + esc(placeLabel(h)) + '</div><div class="meta">' + sub + "</div>" +
           '<div class="bar-track"><div class="bar-fill" style="width:' + Math.max(3, Math.round(100 * h.quantity / biggest)) + '%"></div></div></div>' +
           '<div class="qty">' + (h.isEstimate ? "~" : "") + num(h.quantity) + "</div></li>";
       }).join("") + "</ul>" +
       '<p class="muted small" style="margin:0">Click a place to change its count, move it, or add notes.</p>' +
-      '<div class="actions"><button id="p-close">Close</button><button class="primary" id="p-add">Add more of this part</button></div>',
-      function (root) {
-        on($("#p-close", root), "click", closeDialog);
-        bindRows($("#part-places", root), function (id) { editHolding(id, null, function () { openPart(key); }); });
-        on($("#p-add", root), "click", function () {
-          var first = g.holdings[0];
-          editHolding(null, {
-            partNumber: first.partNumber, partName: first.partName, colorName: first.colorName,
-            colorID: first.colorID, colorRGB: first.colorRGB, imageURL: g.imageURL
-          }, function () { openPart(key); });
-        });
+      '<div class="actions">' + (docked ? "" : '<button id="p-close">Close</button>') +
+      '<button class="primary" id="p-add">Add more of this part</button></div>';
+  }
+
+  function bindPartDetail(root, g, docked) {
+    var key = g.key;
+    var back = function () { openPart(key); };
+    on($("#p-close", root), "click", closeDialog);
+    bindRows($("#part-places", root), function (id) { editHolding(id, null, docked ? null : back); });
+    on($("#p-add", root), "click", function () {
+      var first = g.holdings[0];
+      editHolding(null, {
+        partNumber: first.partNumber, partName: first.partName, colorName: first.colorName,
+        colorID: first.colorID, colorRGB: first.colorRGB, imageURL: g.imageURL
+      }, docked ? null : back);
+    });
+  }
+
+  // ---------- Layout previews ----------
+  var BIN_COLORS = ["#0055BF", "#E3000B", "#237841", "#F2A900", "#FE8A18", "#6C3082", "#00A3DA", "#8A6E4B"];
+  var SET_COLOR = "#C2410C", NONE_COLOR = "#A0A5A9";
+  function binColor(id) {
+    var i = Store.data.locations.slice().sort(byName).findIndex(function (l) { return l.id === id; });
+    return i < 0 ? NONE_COLOR : BIN_COLORS[i % BIN_COLORS.length];
+  }
+  function placeColor(h) {
+    var p = Store.placeOf(h);
+    return p.set ? SET_COLOR : p.locationID ? binColor(p.locationID) : NONE_COLOR;
+  }
+  function placeDot(h) { return '<span class="dot" style="background:' + placeColor(h) + '"></span>'; }
+  function stackedBar(rows) {
+    var total = totalQty(rows) || 1;
+    return '<div class="stack" aria-hidden="true">' + rows.map(function (h) {
+      return '<span style="flex:' + Math.max(h.quantity, total / 100) + ';background:' + placeColor(h) + '"></span>';
+    }).join("") + "</div>";
+  }
+
+  // Counts for every place, over the whole collection: bins, inside complete sets, no location.
+  function placeCounts() {
+    var c = { "": 0, sets: 0, none: 0 }, setsComplete = 0;
+    Store.data.holdings.forEach(function (h) {
+      var p = Store.placeOf(h);
+      c[""] += h.quantity;
+      if (p.set) c.sets += h.quantity;
+      else if (p.locationID) c[p.locationID] = (c[p.locationID] || 0) + h.quantity;
+      else c.none += h.quantity;
+    });
+    return c;
+  }
+
+  function drawPlaceFilters() {
+    var c = placeCounts(), cur = partsState.locationID;
+    var locs = Store.data.locations.slice().sort(byName);
+    var places = [{ id: "", name: "Everything", purpose: "", color: "" },
+      { id: "sets", name: "Inside complete sets", purpose: "", color: SET_COLOR }]
+      .concat(locs.map(function (l) { return { id: l.id, name: l.name, purpose: l.purpose, color: binColor(l.id) }; }))
+      .concat(c.none ? [{ id: "none", name: "No location", purpose: "", color: NONE_COLOR }] : []);
+    var pressed = function (id) { return ' aria-pressed="' + (cur === id) + '"'; };
+    if (LAYOUT === "a") {
+      $("#chips").innerHTML = places.map(function (p) {
+        return '<button class="chip" data-filter="' + esc(p.id) + '"' + pressed(p.id) + ">" +
+          (p.color ? '<span class="dot" style="background:' + p.color + '"></span>' : "") +
+          esc(p.id === "" ? "Everywhere" : p.name) + ' <span class="n">' + num(c[p.id] || 0) + "</span></button>";
+      }).join("");
+    }
+    if (LAYOUT === "b") {
+      $("#bin-strip").innerHTML = places.map(function (p) {
+        return '<button class="tray" data-filter="' + esc(p.id) + '"' + pressed(p.id) +
+          ' style="--c:' + (p.color || "#2B2118") + '"><span class="studs"></span><b>' + esc(p.name) + "</b>" +
+          '<span class="small">' + (p.purpose ? esc(p.purpose) + " · " : "") + num(c[p.id] || 0) + " pcs</span></button>";
+      }).join("");
+    }
+    if (LAYOUT === "c") {
+      var biggest = Math.max.apply(null, locs.map(function (l) { return c[l.id] || 0; }).concat([1]));
+      var complete = Store.data.sets.filter(function (s) { return s.status === "complete"; }).length;
+      var inBins = c[""] - c.sets - c.none;
+      $("#stats").innerHTML =
+        stat("Pieces", num(c[""]), num(partGroups().length) + " kinds") +
+        stat("In bins", num(inBins), num(locs.length) + (locs.length === 1 ? " location" : " locations")) +
+        stat("Inside complete sets", num(c.sets), "stay with their set", "orange") +
+        stat("Sets", num(Store.data.sets.length), num(complete) + " complete · " + num(Store.data.sets.length - complete) + " parted out");
+      var sel = $("#loc-filter"); if (sel) sel.value = cur;
+      $("#bin-strip").innerHTML = locs.length ? locs.map(function (l) {
+        var n = c[l.id] || 0;
+        return '<button class="bincard" data-filter="' + esc(cur === l.id ? "" : l.id) + '"' + pressed(l.id) + ">" +
+          '<span class="bc-top"><b>' + esc(l.name) + '</b><span class="n">' + num(n) + "</span></span>" +
+          '<span class="small muted">' + esc(l.purpose || "No description yet") + "</span>" +
+          '<span class="fill"><span style="width:' + Math.max(n ? 3 : 0, Math.round(100 * n / biggest)) + '%"></span></span></button>';
+      }).join("") : "";
+    }
+  }
+  function stat(label, value, sub, cls) {
+    return '<div class="stat ' + (cls || "") + '"><div class="label">' + label + '</div><div class="value">' + value +
+      '</div><div class="small muted">' + sub + "</div></div>";
+  }
+
+  // Where-chips with a count each: "Bin B 14", "Set 6209-1 · complete 6".
+  function whereChips(holdings) {
+    var byLabel = {}, order = [];
+    holdings.forEach(function (h) {
+      var p = Store.placeOf(h);
+      var label = p.set ? "Set " + p.set.setNumber + " · complete" : placeLabel(h);
+      if (!byLabel[label]) { byLabel[label] = { qty: 0, set: !!p.set, color: placeColor(h) }; order.push(label); }
+      byLabel[label].qty += h.quantity;
+    });
+    order.sort(function (a, b) { return byLabel[b].qty - byLabel[a].qty; });
+    return order.map(function (l) {
+      return '<span class="wchip' + (byLabel[l].set ? " set" : "") + '">' + esc(l) + " <b>" + num(byLabel[l].qty) + "</b></span>";
+    }).join("");
+  }
+
+  function tileRow(item) {
+    var g = item.group;
+    var tint = /^#?[0-9a-f]{6}$/i.test(g.colorRGB || "") ? "#" + g.colorRGB.replace("#", "") : "#A0A5A9";
+    return '<li class="row tile" tabindex="0" data-id="' + esc(g.key) + '" style="--tint:' + tint + '">' +
+      '<div class="tile-pic">' + img(g.imageURL, "thumb") +
+      '<span class="badge">' + (g.estimate ? "~" : "") + num(item.shown) + "</span></div>" +
+      '<div class="name">' + esc(g.partName) + "</div>" +
+      '<div class="meta"><span>' + swatch(g.colorRGB) + esc(g.partNumber) + " · " + esc(g.colorName) + "</span></div>" +
+      '<div class="meta">' + placeTags(g.holdings) + "</div></li>";
+  }
+
+  function tableRow(item) {
+    var g = item.group;
+    return '<tr class="row" tabindex="0" data-id="' + esc(g.key) + '">' +
+      "<td>" + img(g.imageURL, "thumb") + "</td>" +
+      '<td><div class="name">' + esc(g.partName) + '</div><div class="small muted">' + esc(g.partNumber) + "</div></td>" +
+      '<td class="c-color">' + swatch(g.colorRGB) + esc(g.colorName) + "</td>" +
+      '<td><div class="wchips">' + whereChips(g.holdings) + "</div></td>" +
+      '<td class="num qty">' + (g.estimate ? "~" : "") + num(item.shown) +
+      (item.shown !== g.total ? '<div class="muted small" style="font-weight:400">of ' + num(g.total) + "</div>" : "") +
+      "</td></tr>";
+  }
+
+  // Layout A: the selected part's breakdown stays open beside the list on wide screens.
+  function useDock() {
+    return LAYOUT === "a" && !!$("#dock") && window.matchMedia("(min-width: 1100px)").matches;
+  }
+  function drawDock() {
+    var dock = $("#dock");
+    if (!dock) return;
+    if (!useDock()) { dock.innerHTML = ""; return; }
+    var g = partsState.selected ? findGroup(partsState.selected) : null;
+    if (!g) {
+      var first = filteredGroups()[0];
+      g = first ? first.group : null;
+      partsState.selected = g ? g.key : "";
+    }
+    $all("#parts-list .row").forEach(function (r) { r.classList.toggle("selected", r.dataset.id === partsState.selected); });
+    dock.innerHTML = g ? partDetailHTML(g, true) : '<p class="muted">Pick a part to see where its pieces are.</p>';
+    if (g) bindPartDetail(dock, g, true);
+  }
+  var resizeT;
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(function () { if (LAYOUT === "a") drawDock(); }, 150);
+  });
+
+  // The preview banner (links between layouts) and, in layout A, the bins in the sidebar.
+  function drawPreviewChrome() {
+    var names = { a: "A · Workshop", b: "B · Sorting tray", c: "C · Inventory board" };
+    var bar = $("#preview-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "preview-bar";
+      bar.className = "preview-bar";
+      document.body.insertBefore(bar, document.body.firstChild);
+    }
+    var link = function (file, label, cur) {
+      return '<a href="' + file + location.hash + '"' + (cur ? ' aria-current="page"' : "") + ">" + label + "</a>";
+    };
+    bar.innerHTML = "<span><b>Layout preview " + esc(names[LAYOUT]) + "</b> · your real collection: changes here are saved.</span>" +
+      '<span class="pv-links">' + link("layout-a.html", "A", LAYOUT === "a") + link("layout-b.html", "B", LAYOUT === "b") +
+      link("layout-c.html", "C", LAYOUT === "c") + link("index.html", "Current app", false) + "</span>";
+    if (LAYOUT !== "a") return;
+    var side = $("#side-bins");
+    if (!side) {
+      side = document.createElement("div");
+      side.id = "side-bins";
+      side.className = "side-bins";
+      $(".top .top-row").appendChild(side);
+      on(side, "click", function (e) {
+        var a = e.target.closest("[data-filter]");
+        if (!a) return;
+        e.preventDefault();
+        partsState.locationID = a.dataset.filter; partsState.shown = PAGE;
+        if ((location.hash || "#parts") === "#parts") route(); else location.hash = "#parts";
       });
+    }
+    var c = placeCounts();
+    var locs = Store.data.locations.slice().sort(byName);
+    side.innerHTML = '<div class="side-h">Bins</div>' + locs.map(function (l) {
+      return '<a href="#parts" data-filter="' + esc(l.id) + '"><span class="dot" style="background:' + binColor(l.id) + '"></span>' +
+        '<span class="sb-name">' + esc(l.name) + (l.purpose ? '<span class="sb-p">' + esc(l.purpose) + "</span>" : "") + "</span>" +
+        '<span class="n">' + num(c[l.id] || 0) + "</span></a>";
+    }).join("") +
+      '<a href="#parts" data-filter="sets"><span class="dot" style="background:' + SET_COLOR + '"></span>' +
+      '<span class="sb-name">Inside complete sets</span><span class="n">' + num(c.sets) + "</span></a>" +
+      (locs.length ? "" : '<a href="#locations" class="sb-empty">Add your first bin</a>');
   }
 
   // "20 in bins · 4 inside complete sets", when a part is in both kinds of place.
