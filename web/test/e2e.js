@@ -155,7 +155,7 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.waitForFunction(() => /from Rebrickable/.test(document.querySelector('#f-status').textContent));
   check((await page.inputValue('#f-name')) === 'Tile 1 x 2 with Groove', 'auto-fill from Rebrickable');
   await page.waitForFunction(() => /comes in 1 color/.test(document.querySelector('#f-color-hint').textContent));
-  check((await page.$$eval('#color-list option', o => o.map(x => x.value))).join() === 'Green', 'color list narrowed to the part\'s colors');
+  check((await page.$$eval('#color-grid [data-color]', o => o.map(x => x.dataset.color))).join() === ',Green', 'color list narrowed to the part\'s colors');
   await page.fill('#f-color', 'Grene');
   await page.click('#part-form button[type=submit]');
   check(/isn't one of Rebrickable's colors/.test(await page.textContent('#f-error')), 'made-up color refused');
@@ -299,7 +299,6 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
       check((await page.$$('#dock #part-places .row')).length === 2, 'a: dock lists both places');
       await page.click('#chips [data-filter="sets"]');
       check((await page.textContent('#parts-title')) === '3 of 5 parts', 'a: chip filters to complete sets');
-      await page.click('#side-bins [data-filter=""]').catch(() => {});
       await page.click('#chips [data-filter=""]');
     }
     if (k === 'b') {

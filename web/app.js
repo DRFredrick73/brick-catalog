@@ -517,6 +517,104 @@
     return colors.find(function (c) { return c.name.toLowerCase() === n; }) || null;
   }
 
+  // An order that's easy to scan by eye: grays, then around the color wheel, then see-through colors.
+  function sortForGrid(list) {
+    var keyed = list.map(function (c) {
+      var m = /^#?([0-9a-f]{6})$/i.exec(c.rgb || "");
+      var n = m ? parseInt(m[1], 16) : 0;
+      var r = (n >> 16) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+      var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, hue = 0;
+      if (d) hue = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      var gray = d < 0.1;
+      return { c: c, trans: isTrans(c) ? 1 : 0, band: gray ? -1 : Math.floor(hue * 2), light: max + min };
+    });
+    keyed.sort(function (a, b) { return a.trans - b.trans || a.band - b.band || b.light - a.light || byName(a.c, b.c); });
+    return keyed.map(function (k) { return k.c; });
+  }
+  function isTrans(c) { return !!c.isTrans || /^(trans|glitter trans)/i.test(c.name); }
+
+  // "brick 2x4" -> "brick 2 x 4", the way Rebrickable writes sizes.
+  function tidySearch(q) {
+    return String(q || "").trim().replace(/\s+/g, " ").replace(/(\d)\s*[x×]\s*(?=\d)/gi, "$1 x ");
+  }
+  // Parts already in the collection that match every word, one per part number.
+  function ownedParts(q) {
+    var words = q.toLowerCase().split(" "), byNumber = {}, list = [];
+    Store.data.holdings.forEach(function (h) {
+      var k = h.partNumber.toLowerCase();
+      var p = byNumber[k];
+      if (!p) {
+        var text = " " + h.partName.toLowerCase() + " " + k;
+        if (!words.every(function (w) { return text.indexOf(/^\d+$|^x$/.test(w) ? " " + w : w) >= 0; })) return;
+        p = byNumber[k] = { partNumber: h.partNumber, name: h.partName, imageURL: "", owned: 0 };
+        list.push(p);
+      }
+      p.owned += h.quantity;
+      if (!p.imageURL) p.imageURL = h.imageURL;
+    });
+    return list.sort(function (a, b) { return b.owned - a.owned; });
+  }
+
+  // The "Find a part" box at the top of Add part. Calls pick(part) with the one chosen.
+  var FIND_STEP = 24;
+  function bindPartSearch(root, pick) {
+    var input = $("#find-q", root), box = $("#find-results", root), note = $("#find-status", root);
+    var timer = null, run = 0, last = "";
+    var found = [], next = null, shown = FIND_STEP;
+
+    function clear() { run++; last = ""; found = []; next = null; box.innerHTML = ""; note.textContent = ""; }
+    function draw(busy) {
+      box.innerHTML = found.slice(0, shown).map(function (p, i) {
+        return '<li><button type="button" class="find-row" data-i="' + i + '">' + img(p.imageURL, "thumb") +
+          '<span><span class="name">' + esc(p.name) + '</span><span class="muted small">' + esc(p.partNumber) +
+          (p.owned ? " · you have " + num(p.owned) : "") + "</span></span></button></li>";
+      }).join("") + (!busy && (found.length > shown || next)
+        ? '<li><button type="button" id="find-more">Show more</button></li>' : "");
+      $all(".find-row", box).forEach(function (b) {
+        on(b, "click", function () { var p = found[+b.dataset.i]; input.value = ""; clear(); pick(p); });
+      });
+      on($("#find-more", box), "click", function () {
+        shown += FIND_STEP;
+        if (found.length >= shown || !next) { draw(); return; }
+        load(last, next);
+      });
+    }
+    function load(q, page) {
+      var mine = ++run;
+      draw(true);
+      note.textContent = "Searching…";
+      Rebrickable.searchParts(q, Store.getSetting("apiKey", ""), page).then(function (r) {
+        if (mine !== run) return; // typed something else meanwhile
+        var have = {};
+        found.forEach(function (p) { have[p.partNumber.toLowerCase()] = true; });
+        found = found.concat(r.parts.filter(function (p) { return !have[p.partNumber.toLowerCase()]; }));
+        next = r.next;
+        note.textContent = found.length ? "Pick the one that matches your part."
+          : "No part matches. Try fewer words, like “plate 2 x 4” or “wheel”.";
+        draw();
+      }).catch(function (err) {
+        if (mine !== run) return;
+        next = page || null;
+        note.textContent = err.code === "missingKey"
+          ? "Add your free Rebrickable API key in Settings to search every LEGO part." +
+            (found.length ? " These are from your collection." : "")
+          : err.message;
+        draw();
+      });
+    }
+    function search() {
+      clearTimeout(timer);
+      var q = tidySearch(input.value);
+      if (q === last) return;
+      if (q.length < 2) { clear(); return; }
+      last = q; next = null; shown = FIND_STEP;
+      found = ownedParts(q).slice(0, 5);
+      load(q, null);
+    }
+    on(input, "input", function () { clearTimeout(timer); timer = setTimeout(search, 600); });
+    on(input, "keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); search(); } });
+  }
+
   // Edit one entry (id), or add loose parts (no id), optionally pre-filled (prefill).
   // back: what to show when done, instead of just closing (the part's breakdown).
   function editHolding(id, prefill, back) {
@@ -534,16 +632,20 @@
     openDialog(
       '<h2>' + (h ? esc(h.partName) + ' <span class="muted" style="font-weight:500">· ' + esc(placeLabel(h)) + "</span>"
         : prefill ? "Add more " + esc(v.partName) : "Add part") + "</h2>" +
+      (h || prefill ? "" :
+        '<div class="find"><label>Find a part<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="like plate 2 x 4, or 3001"></label>' +
+        '<p class="muted small" id="find-status" role="status"></p><ul id="find-results"></ul></div>') +
       '<img id="f-img" alt="" style="max-height:140px;max-width:100%;object-fit:contain;background:#fff;border-radius:8px;justify-self:start"' +
         (imageURL ? ' src="' + esc(imageURL) + '"' : " hidden") + ">" +
       '<form id="part-form" class="grid2">' +
       '<label>Part number<input id="f-number" value="' + esc(v.partNumber) + '" placeholder="for example 3001" autocomplete="off" spellcheck="false"></label>' +
-      '<label><span>Color <span id="f-swatch"></span></span><input id="f-color" list="color-list" autocomplete="off" value="' +
-        esc(v.colorName === "Unknown" ? "" : v.colorName) + '" placeholder="Pick from the list"></label>' +
-      '<datalist id="color-list"></datalist>' +
-      '<p class="muted small" id="f-color-hint" style="grid-column:1/-1;margin:0"></p>' +
+      '<label><span>Color <span id="f-swatch"></span></span><input id="f-color" autocomplete="off" value="' +
+        esc(v.colorName === "Unknown" ? "" : v.colorName) + '" placeholder="Pick below, or type to narrow"></label>' +
+      '<details id="color-box" style="grid-column:1/-1"' + (h || prefill ? "" : " open") + "><summary>Colors</summary>" +
+      '<p class="muted small" id="f-color-hint" style="margin:6px 0"></p>' +
+      '<div class="color-grid" id="color-grid" role="group" aria-label="Colors"></div></details>' +
       '<p class="muted small" id="f-status" role="status" style="grid-column:1/-1;margin:0">' +
-        (h ? "" : "Type the part number and the name and picture fill in.") + "</p>" +
+        (h ? "" : "Search above, or type the part number here, and the name and picture fill in.") + "</p>" +
       '<label style="grid-column:1/-1">Name<input id="f-name" value="' + esc(v.partName) + '" placeholder="for example Brick 2 x 4"></label>' +
       '<label>Quantity<input id="f-qty" type="number" min="0" max="100000" inputmode="numeric" value="' + esc(v.quantity) + '"></label>' +
       (inSet
@@ -584,8 +686,8 @@
           if (!n) { status(""); return; }
           var same = Store.data.holdings.filter(function (x) { return x.partNumber.toLowerCase() === n.toLowerCase() && x !== h; });
           var known = same.find(function (x) { return x.imageURL; }) || same[0];
-          if (known) { fill(known.partName, known.imageURL, "✓ " + known.partName + " (from your collection)"); fetchPartColors(n); colorImage(); return; }
           partColors = null; setColorOptions();
+          if (known) { fill(known.partName, known.imageURL, "✓ " + known.partName + " (from your collection)"); fetchPartColors(n); colorImage(); return; }
           var key = Store.getSetting("apiKey", "");
           if (!key) { showImage(""); status("Add your Rebrickable API key in Settings to fill this in automatically."); return; }
           status("Looking up " + n + "…");
@@ -611,14 +713,31 @@
             setColorOptions();
           }).catch(function () { /* keep the full color list */ });
         }
+        var colorFilter = "";        // what was typed in Color, to narrow the grid
+        function markColor() {
+          var cur = colorEl.value.trim().toLowerCase();
+          $all("#color-grid button", root).forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b.dataset.color.toLowerCase() === cur));
+          });
+        }
         function setColorOptions() {
           var ids = {};
           (partColors || []).forEach(function (pc) { ids[pc.colorID] = true; });
           var shown = partColors ? colors.filter(function (c) { return ids[c.id]; }) : colors;
-          $("#color-list", root).innerHTML = shown.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join("");
+          var typed = colorFilter.trim().toLowerCase();
+          var tiles = sortForGrid(typed ? shown.filter(function (c) { return c.name.toLowerCase().indexOf(typed) >= 0; }) : shown);
+          var grid = $("#color-grid", root);
+          grid.innerHTML = (typed || !shown.length ? "" : '<button type="button" data-color=""><span class="chip-color none">?</span><span>Not sure</span></button>') +
+            tiles.map(function (c) {
+              var rgb = /^#?[0-9a-f]{6}$/i.test(c.rgb || "") ? "#" + c.rgb.replace("#", "") : "transparent";
+              return '<button type="button" data-color="' + esc(c.name) + '"><span class="chip-color' + (isTrans(c) ? " trans" : "") +
+                '" style="--c:' + rgb + '"></span><span>' + esc(c.name) + "</span></button>";
+            }).join("") + (typed && !tiles.length ? '<p class="muted small">No color here matches “' + esc(colorFilter.trim()) + "”.</p>" : "");
+          markColor();
           $("#f-color-hint", root).textContent = partColors
             ? "This part comes in " + shown.length + (shown.length === 1 ? " color" : " colors") + ". Leave the color blank if you don't know it."
-            : colors.length ? "Pick one of Rebrickable's colors, or leave it blank if you don't know it." : "";
+            : colors.length ? "Pick one of Rebrickable's colors, or leave it blank if you don't know it."
+            : "Colors appear here once your Rebrickable API key is in Settings.";
         }
 
         // Part number + color -> the picture of the part in that color.
@@ -659,7 +778,35 @@
         on(numberEl, "input", function () { clearTimeout(timer); timer = setTimeout(lookUpPart, 600); });
         on(numberEl, "change", function () { clearTimeout(timer); lookUpPart(); });
         var colorTimer = null;
-        on(colorEl, "input", function () { drawSwatch(); clearTimeout(colorTimer); colorTimer = setTimeout(colorImage, 400); });
+        on(colorEl, "input", function () { drawSwatch(); clearTimeout(colorTimer); colorTimer = setTimeout(colorImage, 400);
+          colorFilter = colorEl.value; $("#color-box", root).open = true; setColorOptions(); });
+        on($("#color-grid", root), "click", function (e) {
+          var b = e.target.closest("[data-color]");
+          if (!b) return;
+          var narrowed = !!colorFilter;
+          clearTimeout(colorTimer);
+          colorEl.value = b.dataset.color;
+          colorFilter = "";
+          if (narrowed) {
+            setColorOptions();
+            b = $all("#color-grid button", root).find(function (x) { return x.dataset.color === colorEl.value; });
+            if (b) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: "nearest" }); }
+          } else markColor();
+          drawSwatch();
+          colorImage();
+        });
+        if ($("#find-q", root)) bindPartSearch(root, function (p) {
+          clearTimeout(timer);
+          numberEl.value = p.partNumber;
+          lastLooked = p.partNumber.toLowerCase();
+          nameEl.value = autoName = p.name;
+          showImage(p.imageURL);
+          status("✓ " + p.name + ". Now pick its color and how many.");
+          partColors = null; lastColorKey = null; setColorOptions();
+          fetchPartColors(p.partNumber);
+          colorImage();
+          $("#color-box summary", root).focus();
+        });
 
         loadColors().then(function (list) {
           colors = list.sort(byName);

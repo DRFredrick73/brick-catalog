@@ -74,6 +74,30 @@ var Rebrickable = (function () {
     return { partNumber: j.part_num, name: j.name, imageURL: j.part_img_url || "" };
   }
 
+  // GET /lego/parts/?search= : one page of parts whose name or number matches the words.
+  // Pass the previous answer's next to get the following page. Returns { parts, count, next }.
+  async function searchParts(query, apiKey, next, fetchImpl) {
+    var url = next || BASE + "parts/?page_size=100&search=" + encodeURIComponent(query);
+    var j = await get(url, apiKey, "Rebrickable has no more parts for this search.", fetchImpl);
+    var parts = j.results.map(function (p) {
+      return { partNumber: p.part_num, name: p.name, imageURL: p.part_img_url || "" };
+    });
+    return { parts: rankParts(parts, query), count: j.count || parts.length, next: j.next || null };
+  }
+
+  // The exact number first, then plain parts, then printed ones (there can be hundreds of
+  // prints of one brick). Otherwise keeps Rebrickable's order.
+  function rankParts(parts, query) {
+    var q = String(query || "").trim().toLowerCase();
+    var rank = function (p) {
+      if (p.partNumber.toLowerCase() === q) return 0;
+      return /\d[a-z]?(pr|pat|pb|px|ps|p)\d+/i.test(p.partNumber) || /\bprint(ed)?\b/i.test(p.name) ? 2 : 1;
+    };
+    return parts.map(function (p, i) { return { p: p, r: rank(p), i: i }; })
+      .sort(function (a, b) { return a.r - b.r || a.i - b.i; })
+      .map(function (x) { return x.p; });
+  }
+
   // GET /lego/parts/{part_num}/colors/{color_id}/ : the picture of a part in one color.
   // Not found means Rebrickable has no record of the part in that color.
   async function getPartColorImage(partNumber, colorID, apiKey, fetchImpl) {
@@ -186,6 +210,7 @@ var Rebrickable = (function () {
     normalizeSetNumber: normalizeSetNumber,
     getSet: getSet,
     getPart: getPart,
+    searchParts: searchParts,
     getPartColorImage: getPartColorImage,
     getPartColors: getPartColors,
     getThemes: getThemes,

@@ -45,7 +45,7 @@ The key is stored only on that device or browser, not in this repo or in backups
 
 1. **Skeleton**: parts list, add a part by hand, storage locations.
 2. **Sets** (this version): add a set by number, importing its full inventory from Rebrickable.
-3. Where things are: one line per part with a breakdown by bin and set, sets kept complete or parted out, bins described in your own words (done in the web app). Still to do: search the Rebrickable catalog and pick colors from a grid.
+3. Where things are: one line per part with a breakdown by bin and set, sets kept complete or parted out, bins described in your own words ; search the Rebrickable catalog by name or number and pick colors from a grid (done in the web app).
 4. Identify a part from a photo with Brickognize.
 5. CSV import and export, plus a backup file.
 6. "What can I build": percentage owned and missing parts for any set.
