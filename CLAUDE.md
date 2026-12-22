@@ -27,7 +27,7 @@ Milestones are listed in README.md.
 
 ## Before pushing web changes
 - Run the end-to-end test: `NODE_PATH=$(npm root -g) node web/test/e2e.js <screenshot folder>`. Every line must be `ok:`.
-  Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/compare.js` covers compare.html. All are independent, so run them at the same time.
+  Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?" and `web/test/compare.js` covers compare.html. All are independent, so run them at the same time.
   It mocks Rebrickable (the API host isn't reachable from cloud sessions), so real API behavior is confirmed by the owner.
 - After pushing, check the publish run (`gh run list -R DRFredrick73/brick-catalog -L 1`) and that the site loads.
 - Keep saved data loading: don't rename localStorage keys (`brickcatalog.v1`, `brickcatalog.settings`) or record fields without converting old data in `Store.normalize`.

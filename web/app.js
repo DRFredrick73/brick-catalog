@@ -1,5 +1,5 @@
 // Brick Catalog web app: screens and interaction.
-// Views: #parts, #sets, #set-<id>, #locations, #settings.
+// Views: #parts, #sets, #set-<id>, #build, #locations, #settings.
 {
   var main = document.getElementById("main");
   var dialog = document.getElementById("dialog");
@@ -71,6 +71,7 @@
     if (hash.indexOf("set-") === 0) return renderSetDetail(hash.slice(4));
     switch (hash) {
       case "sets": return renderSets();
+      case "build": return renderBuild();
       case "locations": return renderLocations();
       case "settings": return renderSettings();
       default: return renderParts();
@@ -1133,6 +1134,111 @@
           on($("#d-all", root), "click", function () { closeDialog(); Store.deleteSet(s.id, true); location.hash = "sets"; toast("Set and its parts deleted."); });
         });
     });
+  }
+
+  // ---------- Can I build it? ----------
+  // Checks a set's parts list against the collection. Looking a set up here doesn't add it.
+  var build = { number: "", phase: "idle", set: null, lines: [], error: "", errorCode: "", useSets: false, anyColor: false, run: 0 };
+
+  function renderBuild() {
+    main.innerHTML = "<h1>Can I build it?</h1>" +
+      '<section class="lookup"><form id="build-form" class="bar" style="margin-bottom:8px">' +
+      '<label class="grow">Set number<input id="build-number" autocomplete="off" placeholder="for example 6080" value="' + esc(build.number) + '"></label>' +
+      '<button class="primary" type="submit" id="build-btn">Check my parts</button></form>' +
+      '<p class="muted small" style="margin:0">See how much of a set you already own. This only checks: the set isn\'t added to your collection.</p></section>' +
+      '<div id="build-result" aria-live="polite"></div>';
+    on($("#build-number"), "input", function (e) { build.number = e.target.value; });
+    on($("#build-form"), "submit", function (e) { e.preventDefault(); checkSet(); });
+    drawBuild();
+  }
+
+  async function checkSet() {
+    var run = ++build.run;
+    var number = Rebrickable.normalizeSetNumber(build.number);
+    build.errorCode = "";
+    if (!number) { build.phase = "failed"; build.error = "Type a set number, like 6080 or 10497-1."; drawBuild(); return; }
+    build.number = number;
+    $("#build-number").value = number;
+    build.phase = "loading"; drawBuild();
+    var key = Store.getSetting("apiKey", "");
+    try {
+      var set = await Rebrickable.getSet(number, key);
+      var rows = await Rebrickable.getSetParts(set.setNumber, key);
+      if (run !== build.run) return;
+      build.set = set; build.lines = Rebrickable.consolidate(rows, false); build.phase = "found";
+    } catch (err) {
+      if (run !== build.run) return;
+      build.phase = "failed"; build.error = err.message; build.errorCode = err.code;
+    }
+    drawBuild();
+  }
+
+  // Which bins to look in: "Bin A 46".
+  function gatherTags(holdings) {
+    var by = {}, order = [];
+    holdings.forEach(function (h) {
+      var l = placeLabel(h);
+      if (!(l in by)) { by[l] = 0; order.push(l); }
+      by[l] += h.quantity;
+    });
+    return order.sort(function (a, b) { return by[b] - by[a]; }).map(function (l) {
+      return '<span class="tag">' + esc(l) + " <b>" + num(by[l]) + "</b></span>";
+    }).join("");
+  }
+
+  function buildRow(r) {
+    var l = r.line;
+    var others = r.others.length ? "<span>" + (build.anyColor ? "Using " : "You have ") + r.others.slice(0, 3).map(function (o) {
+      return swatch(o.colorRGB) + num(o.quantity) + " " + esc(o.colorName === "Unknown" ? "of unknown color" : o.colorName);
+    }).join(", ") + (r.others.length > 3 ? " and more" : "") + "</span>" : "";
+    return '<li class="row" style="cursor:default">' + img(l.imageURL, "thumb") +
+      '<div><div class="name">' + esc(l.partName) + '</div><div class="meta"><span>' + swatch(l.colorRGB) +
+      esc(l.partNumber) + " · " + esc(l.colorName) + "</span>" + gatherTags(r.from) + others + "</div></div>" +
+      '<div class="qty">' + (r.missing ? num(r.missing) + ' <span class="muted small" style="font-weight:400">missing</span>' : "✓") +
+      '<div class="muted small" style="font-weight:400">' + num(r.have) + " of " + num(l.quantity) + "</div></div></li>";
+  }
+
+  function drawBuild() {
+    var box = $("#build-result");
+    if (!box) return; // on another screen by now
+    $("#build-btn").disabled = build.phase === "loading";
+    if (build.phase === "idle") { box.innerHTML = ""; return; }
+    if (build.phase === "loading") { box.innerHTML = "<p>Asking Rebrickable…</p>"; return; }
+    if (build.phase === "failed") {
+      box.innerHTML = '<p class="error">' + esc(build.error) + "</p>" +
+        (build.errorCode === "missingKey" || build.errorCode === "badKey" ? '<p><a href="#settings">Go to Settings</a></p>' : "");
+      return;
+    }
+    var set = build.set;
+    if (!build.lines.length) { box.innerHTML = "<h2>" + esc(set.name) + '</h2><p class="muted">Rebrickable lists no parts for this set.</p>'; return; }
+    var r = Store.checkBuild(build.lines, build);
+    var short = r.rows.filter(function (x) { return x.missing; });
+    var full = r.rows.filter(function (x) { return !x.missing; });
+    // Never says 100% with a piece missing, or 0% with one found.
+    var pct = r.have ? Math.max(1, Math.floor(100 * r.have / r.need)) : 0;
+    var owned = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber; });
+    var completes = Store.data.sets.some(function (s) { return s.status === "complete"; });
+    box.innerHTML =
+      '<div class="preview">' + (set.imageURL ? '<img alt="" src="' + esc(set.imageURL) + '">' : "") +
+      '<div class="facts"><div class="big">' + esc(set.name) + "</div>" +
+      '<div class="muted">' + esc(set.setNumber) + " · " + esc(set.year) + "</div>" +
+      '<div><div class="big" id="build-pct">' + (short.length ? "You have " + (r.estimate ? "about " : "") + pct + "%"
+        : r.estimate ? "You probably have every piece" : "You can build it!") + "</div>" +
+      '<div class="bar-track build-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></div>' +
+      '<div id="build-sum">' + num(r.have) + " of " + num(r.need) + " pieces" +
+      (short.length ? ". Missing " + num(r.need - r.have) + " pieces of " + num(short.length) + (short.length === 1 ? " kind." : " kinds.") : ".") + "</div>" +
+      (r.estimate ? '<p class="muted small" style="margin:0">Some of your counts are rough estimates, so check those bins.</p>' : "") +
+      '<label class="check"><input type="checkbox" id="any-color"' + (build.anyColor ? " checked" : "") + "> Any color will do</label>" +
+      (completes ? '<label class="check"><input type="checkbox" id="use-sets"' + (build.useSets ? " checked" : "") +
+        "> Also use pieces from my complete sets</label>" : "") +
+      (owned && owned.status === "complete" ? '<p class="small" style="margin:0">You already have this set complete. ' +
+        (build.useSets ? "Its own pieces are counted here." : "This checks whether your other pieces could build another one.") + "</p>" : "") +
+      "</div></div>" +
+      (short.length ? '<h2 style="margin-top:24px">Missing</h2><ul class="list" id="build-missing">' + short.map(buildRow).join("") + "</ul>" : "") +
+      (full.length ? "<details" + (short.length ? "" : " open") + ' style="margin-top:20px"><summary>Pieces you have, and where they are (' + num(full.length) +
+        (full.length === 1 ? " kind" : " kinds") + ')</summary><ul class="list" id="build-have" style="margin-top:8px">' + full.map(buildRow).join("") + "</ul></details>" : "");
+    on($("#any-color"), "change", function (e) { build.anyColor = e.target.checked; drawBuild(); $("#any-color").focus(); });
+    on($("#use-sets"), "change", function (e) { build.useSets = e.target.checked; drawBuild(); $("#use-sets").focus(); });
   }
 
   // ---------- Locations ----------

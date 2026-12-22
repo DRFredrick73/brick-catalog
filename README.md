@@ -1,6 +1,6 @@
 # Brick Catalog
 
-An app for cataloging a family LEGO collection: parts, colors, quantities, and which bin they're in, plus whole sets added by number. Later it will show "what can I build" from the parts you own.
+An app for cataloging a family LEGO collection: parts, colors, quantities, and which bin they're in, plus whole sets added by number. It also shows how much of a set you could build from the parts you own.
 
 There are two versions in this repo:
 
@@ -45,10 +45,10 @@ The key is stored only on that device or browser, not in this repo or in backups
 
 1. **Skeleton**: parts list, add a part by hand, storage locations.
 2. **Sets** (this version): add a set by number, importing its full inventory from Rebrickable.
-3. Where things are: one line per part with a breakdown by bin and set, sets kept complete or parted out, bins described in your own words ; search the Rebrickable catalog by name or number and pick colors from a grid (done in the web app).
+3. Where things are: one line per part with a breakdown by bin and set, sets kept complete or parted out, bins described in your own words; search the Rebrickable catalog by name or number and pick colors from a grid (done in the web app).
 4. Identify a part from a photo with Brickognize.
 5. CSV import and export, plus a backup file.
-6. "What can I build": percentage owned and missing parts for any set.
+6. "What can I build": percentage owned and missing parts for any set (done in the web app, under **Can I build it?**).
 
 ## Data
 

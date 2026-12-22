@@ -285,6 +285,53 @@ var Store = (function () {
     if (s) { Object.assign(s, fields); save(); }
   }
 
+  // ---- What can I build ----
+  // Compares a set's parts list with the collection. lines: Rebrickable.consolidate's rows.
+  // options: { useSets: also count pieces inside complete sets, anyColor: another color will do }
+  // Returns { need, have, estimate, rows: [{ line, have, missing, from: [holdings in the right color],
+  //   others: [{ colorName, colorRGB, quantity }] }] }. In a row that is short, others are the spare pieces
+  //   in other colors; with anyColor, they are the ones counted in have. No piece is counted twice.
+  function checkBuild(lines, options) {
+    options = options || {};
+    var pool = {}; // part number -> { groupKey: { left, colorName, colorRGB, from } }
+    data.holdings.forEach(function (h) {
+      if (!h.quantity || (!options.useSets && placeOf(h).set)) return;
+      var n = h.partNumber.trim().toLowerCase(), k = groupKey(h);
+      var colors = pool[n] || (pool[n] = {});
+      var c = colors[k] || (colors[k] = { left: 0, colorName: h.colorName, colorRGB: h.colorRGB, from: [] });
+      c.left += h.quantity;
+      c.from.push(h);
+    });
+    var out = { need: 0, have: 0, estimate: false, rows: [] };
+    // The right color first, for every line, before another line may borrow it.
+    lines.forEach(function (line) {
+      var c = (pool[line.partNumber.trim().toLowerCase()] || {})[groupKey(line)];
+      var have = c ? Math.min(c.left, line.quantity) : 0;
+      if (c) c.left -= have;
+      out.rows.push({ line: line, have: have, missing: line.quantity - have, from: c ? c.from : [], others: [] });
+      if (c && c.from.some(function (h) { return h.isEstimate; })) out.estimate = true;
+    });
+    out.rows.forEach(function (row) {
+      if (row.missing) {
+        var colors = pool[row.line.partNumber.trim().toLowerCase()] || {};
+        Object.keys(colors).map(function (k) { return colors[k]; })
+          .filter(function (c) { return c.left > 0; })
+          .sort(function (a, b) { return b.left - a.left; })
+          .forEach(function (c) {
+            var take = options.anyColor ? Math.min(c.left, row.missing) : c.left;
+            if (!take) return;
+            row.others.push({ colorName: c.colorName, colorRGB: c.colorRGB, quantity: take });
+            if (!options.anyColor) return;
+            c.left -= take; row.have += take; row.missing -= take;
+            if (c.from.some(function (h) { return h.isEstimate; })) out.estimate = true;
+          });
+      }
+      out.need += row.line.quantity;
+      out.have += row.have;
+    });
+    return out;
+  }
+
   // ---- Backup ----
   function exportJSON() {
     return JSON.stringify(Object.assign({ app: "Brick Catalog", exportedAt: now() }, data), null, 1);
@@ -318,6 +365,7 @@ var Store = (function () {
     addLoose: addLoose, groupKey: groupKey, placeOf: placeOf,
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
     importSet: importSet, deleteSet: deleteSet, partOutSet: partOutSet, markSetComplete: markSetComplete, updateSet: updateSet,
+    checkBuild: checkBuild,
     exportJSON: exportJSON, importJSON: importJSON,
     getSetting: getSetting, setSetting: setSetting,
     onError: null

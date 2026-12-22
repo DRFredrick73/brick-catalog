@@ -168,3 +168,9 @@ fieldset.choice input[type=radio] { width: 22px; height: 22px; min-height: 22px;
 /* See-through colors: a diagonal of white shows them apart from solid ones. */
 .chip-color.trans { background: linear-gradient(135deg, var(--c) 50%, color-mix(in srgb, var(--c) 40%, #fff) 50%); }
 #color-grid button, #find-results .find-row { border-radius: 10px; }
+
+/* Can I build it? */
+.build-track { height: 12px; border-radius: 6px; max-width: none; margin-top: 8px; }
+.build-track .bar-fill { border-radius: 6px; }
+.preview > .facts:only-child { grid-column: 1 / -1; }
+label.check input { flex: none; }
