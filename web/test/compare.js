@@ -18,7 +18,7 @@ server.listen(0, '127.0.0.1', async () => {
     const frame = k => page.frameLocator('iframe[data-k=' + k + ']');
     const title = async (k, text) => { await frame(k).locator('#parts-title', { hasText: text }).waitFor({ timeout: 5000 }); return true; };
     await page.goto(base + 'compare.html');
-    for (const k of 'dac') check(await title(k, /^530 parts$/), k + ': shows the made-up parts');
+    for (const k of 'dac') check(await title(k, /^2,385 parts$/), k + ': shows the made-up parts');
     check(/no parts in this browser yet/.test(await page.textContent('#note')), 'empty collection: says the parts are made up');
     check(await page.evaluate(() => localStorage.getItem('brickcatalog.v1')) === null, 'real collection not touched');
     check(await frame('a').locator('#preview-bar').count() === 0, 'no preview banner inside the columns');
@@ -26,8 +26,18 @@ server.listen(0, '127.0.0.1', async () => {
     await page.screenshot({ path: out + '/20-compare.png' });
     const full = await ctx.newPage();
     await full.goto(await page.$eval('[data-full=c]', a => a.href));
-    check(/made-up parts/.test(await full.textContent('#preview-bar')) && await full.textContent('#parts-title') === '530 parts', 'full size keeps the made-up parts and says so');
+    check(/made-up parts/.test(await full.textContent('#preview-bar')) && await full.textContent('#parts-title') === '2,385 parts', 'full size keeps the made-up parts and says so');
     await full.close();
+    // The direct link, in a browser that never opened compare.html, and from an empty preview
+    const fresh = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
+    await fresh.goto(base + 'layout-d.html');
+    await fresh.click('text=See this layout with made-up parts');
+    await fresh.waitForSelector('#dock #part-places');
+    check(await fresh.textContent('#parts-title') === '2,385 parts' && /made-up parts/.test(await fresh.textContent('#preview-bar')), 'empty preview links to made-up parts');
+    await fresh.evaluate(() => Store.addLoose({ partNumber: 'x', partName: 'X', quantity: 1 }));
+    check(await fresh.evaluate(() => localStorage.getItem('brickcatalog.v1')) === null, 'direct link leaves the real collection alone');
+    await fresh.goto(base + 'layout-d.html?sample'); await fresh.screenshot({ path: out + '/21-d-sample.png' });
+    await fresh.goto(base + 'index.html?x'); check(await fresh.isVisible('text=No parts yet'), 'the main app stays empty');
     await page.click('[data-view=sets]');
     for (const k of 'dac') { await frame(k).locator('.card', { hasText: 'Sample Castle' }).waitFor({ timeout: 5000 }); check(true, k + ': all switch to Sets'); }
 
@@ -42,7 +52,7 @@ server.listen(0, '127.0.0.1', async () => {
     await inFrame('c', () => { Store.addLoose({ partNumber: '3020', partName: 'Plate 2', quantity: 3 }); });
     check(await title('a', /^10 parts$/) && await page.evaluate(() => JSON.parse(localStorage.getItem('brickcatalog.v1')).holdings.length) === 3, 'nothing lost when two columns save');
     await page.click('[data-mode=sample]');
-    check(await title('d', /^530 parts$/), 'switches to made-up parts');
+    check(await title('d', /^2,385 parts$/), 'switches to made-up parts');
     await inFrame('d', () => { Store.addLoose({ partNumber: 'x', partName: 'X', quantity: 1 }); });
     check(await page.evaluate(() => JSON.parse(localStorage.getItem('brickcatalog.v1')).holdings.length) === 3, 'changes to made-up parts stay out of the real collection');
     await page.setViewportSize({ width: 390, height: 844 });

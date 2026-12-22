@@ -181,7 +181,8 @@
       main.innerHTML = '<div class="empty-state"><h1>No parts yet</h1>' +
         "<p>Add parts one at a time, or add a whole set by its number and get every part at once.</p>" +
         '<p class="bar" style="justify-content:center"><button class="primary" id="add-part">Add a part</button>' +
-        '<a class="btn" href="#sets" style="text-decoration:none">Add a set</a></p></div>';
+        '<a class="btn" href="#sets" style="text-decoration:none">Add a set</a></p>' +
+        (LAYOUT ? '<p><a href="?sample">See this layout with made-up parts</a></p>' : "") + "</div>";
       on($("#add-part"), "click", function () { editHolding(null); });
       return;
     }

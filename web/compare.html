@@ -47,29 +47,10 @@ iframe { position: absolute; left: 0; top: 0; border: 0; width: 1280px; transfor
 <script>
 {
   const all = (s) => Array.from(document.querySelectorAll(s));
-  const pic = (c) => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60"><g fill="#' + c +
-    '" stroke="#555"><rect x="14" y="17" width="12" height="8"/><rect x="34" y="17" width="12" height="8"/><rect x="8" y="24" width="44" height="22" rx="2"/></g></svg>');
-  // number, name, color id, color, rgb, how many, bin
-  const PARTS = [
-    ["3001", "Brick 2 x 4", 4, "Red", "C91A09", 46, "A"], ["3001", "Brick 2 x 4", 1, "Blue", "0055BF", 31, "A"],
-    ["3003", "Brick 2 x 2", 15, "White", "FFFFFF", 52, "A"], ["3004", "Brick 1 x 2", 14, "Yellow", "F2CD37", 77, "A"],
-    ["3023", "Plate 1 x 2", 71, "Light Bluish Gray", "A0A5A9", 120, "B"], ["3020", "Plate 2 x 4", 2, "Green", "237841", 18, "B"],
-    ["3710", "Plate 1 x 4", 25, "Orange", "FE8A18", 15, "B"], ["3040b", "Slope 45° 2 x 1", 72, "Dark Bluish Gray", "6C6E68", 24, "C"],
-    ["3069b", "Tile 1 x 2 with Groove", 0, "Black", "05131D", 63, "C"], ["3001", "Brick 2 x 4", 4, "Red", "C91A09", 9, "C"]];
-  const IN_SET = [["3023", "Plate 1 x 2", 71, "Light Bluish Gray", "A0A5A9", 35], ["3004", "Brick 1 x 2", 0, "Black", "05131D", 40]];
-  const holding = (p, i, where) => Object.assign({ id: "sample-" + i, partNumber: p[0], partName: p[1], colorID: p[2], colorName: p[3],
-    colorRGB: p[4], imageURL: pic(p[4]), quantity: p[5] }, where);
-  const sample = {
-    version: 1,
-    locations: [{ id: "A", name: "Bin A", purpose: "Bricks" }, { id: "B", name: "Bin B", purpose: "Plates" }, { id: "C", name: "Bin C", purpose: "Slopes and tiles" }],
-    sets: [{ id: "S", setNumber: "sample-1", name: "Sample Castle", year: 1984, numParts: 75, status: "complete" }],
-    holdings: PARTS.map((p, i) => holding(p, i, { source: "loose", locationID: p[6] }))
-      .concat(IN_SET.map((p, i) => holding(p, "set-" + i, { source: "sample-1" })))
-  };
 
   let mine = 0;
   try {
-    localStorage.setItem("brickcatalog.sample.v1", JSON.stringify(sample)); // apart from the real collection
+    localStorage.removeItem("brickcatalog.sample.v2"); // start the made-up parts afresh
     mine = (JSON.parse(localStorage.getItem("brickcatalog.v1") || "{}").holdings || []).length;
   } catch (e) { /* storage unavailable */ }
   let view = "parts", mode = mine ? "mine" : "sample";
