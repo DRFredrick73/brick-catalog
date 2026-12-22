@@ -288,7 +288,7 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
 
   // Layout previews (layout-a/b/c.html): same collection, different look
   const layoutURL = k => 'file://' + path.resolve(__dirname, '..', 'layout-' + k + '.html');
-  for (const k of ['a', 'b', 'c']) {
+  for (const k of ['a', 'b', 'c', 'd']) {
     await page.goto(layoutURL(k) + '#parts');
     await page.waitForSelector('#parts-list .row');
     check(/Layout preview/.test(await page.textContent('#preview-bar')), k + ': preview banner');
@@ -300,6 +300,18 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
       await page.click('#chips [data-filter="sets"]');
       check((await page.textContent('#parts-title')) === '3 of 5 parts', 'a: chip filters to complete sets');
       await page.click('#chips [data-filter=""]');
+    }
+    if (k === 'd') {
+      check(await page.isVisible('#dock #part-places') && /Old bin/.test(await page.textContent('#side-bins')), 'd: side panels from A');
+      check(/Pieces\s*5/.test(await page.textContent('#stats')) && /Old bin\s*2/.test(await page.textContent('#bin-strip')) && !(await page.$('#chips')), 'd: overview from C, no chips');
+      await page.click('#stats [data-filter="sets"]');
+      check((await page.textContent('#parts-title')) === '3 of 5 parts', 'd: total filters to complete sets');
+      await page.click('#stats [aria-pressed="true"]');
+      check((await page.textContent('#parts-title')) === '5 parts', 'd: clicking it again shows everything');
+      await page.click('#bin-strip .bincard');
+      check((await page.textContent('#parts-title')) === '2 of 5 parts', 'd: bin card filters');
+      await page.click('#stats [data-filter=""]');
+      check((await page.textContent('#parts-title')) === '5 parts', 'd: Pieces shows everything');
     }
     if (k === 'b') {
       check((await page.$$('#bin-strip .tray')).length >= 3, 'b: bins shown as trays');

@@ -1,4 +1,5 @@
-/* Layout previews: layout-a.html (Workshop), layout-b.html (Sorting tray), layout-c.html (Inventory board).
+/* Layout previews: layout-a.html (Workshop), layout-b.html (Sorting tray), layout-c.html (Inventory board),
+   layout-d.html (A with the overview from C: data-layout="a" data-overview).
    Loaded after styles.css; every rule is scoped to html[data-layout]. The normal app doesn't load this file. */
 
 /* ---------- Shared by all three ---------- */
@@ -30,6 +31,7 @@
   --blue: light-dark(#2F6FEB, #7EA6FF);
   --head: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
   --side: 248px;
+  --orange: light-dark(#C2410C, #FF9A5C);
 }
 [data-layout="a"] body { font-family: "Inter", "Segoe UI", system-ui, sans-serif; font-size: 15px; }
 [data-layout="a"] h1 { font-size: 30px; font-weight: 700; letter-spacing: -.01em; }
@@ -201,24 +203,24 @@
 [data-layout="c"] .card, [data-layout="c"] .preview, [data-layout="c"] .status-box { border-radius: 8px; }
 [data-layout="c"] .list { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 
-[data-layout="c"] .stats { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin-bottom: 14px; }
-[data-layout="c"] .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
-[data-layout="c"] .stat .label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-[data-layout="c"] .stat .value { font: 800 30px var(--head); font-variant-numeric: tabular-nums; line-height: 1.2; }
-[data-layout="c"] .stat.orange .value { color: var(--orange); }
+:is([data-layout="c"], [data-overview]) .stats { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin-bottom: 14px; }
+:is([data-layout="c"], [data-overview]) .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+:is([data-layout="c"], [data-overview]) .stat .label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+:is([data-layout="c"], [data-overview]) .stat .value { font: 800 30px var(--head); font-variant-numeric: tabular-nums; line-height: 1.2; }
+:is([data-layout="c"], [data-overview]) .stat.orange .value { color: var(--orange); }
 
-[data-layout="c"] .bin-strip { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); margin-bottom: 22px; }
-[data-layout="c"] .bin-strip:empty { display: none; }
-[data-layout="c"] .bincard {
+:is([data-layout="c"], [data-overview]) .bin-strip { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); margin-bottom: 22px; }
+:is([data-layout="c"], [data-overview]) .bin-strip:empty { display: none; }
+:is([data-layout="c"], [data-overview]) .bincard {
   display: grid; gap: 4px; text-align: left; background: var(--panel); border: 1px solid var(--line);
   border-radius: 8px; padding: 12px 14px; font-family: var(--head);
 }
-[data-layout="c"] .bincard[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
-[data-layout="c"] .bc-top { display: flex; justify-content: space-between; gap: 8px; }
-[data-layout="c"] .bincard .n { font-weight: 800; font-variant-numeric: tabular-nums; }
-[data-layout="c"] .bincard .small { font-weight: 500; }
-[data-layout="c"] .fill { height: 6px; border-radius: 99px; background: light-dark(#E6EEF0, #24323A); overflow: hidden; margin-top: 4px; }
-[data-layout="c"] .fill span { display: block; height: 100%; background: var(--blue); border-radius: 99px; }
+:is([data-layout="c"], [data-overview]) .bincard[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+:is([data-layout="c"], [data-overview]) .bc-top { display: flex; justify-content: space-between; gap: 8px; }
+:is([data-layout="c"], [data-overview]) .bincard .n { font-weight: 800; font-variant-numeric: tabular-nums; }
+:is([data-layout="c"], [data-overview]) .bincard .small { font-weight: 500; }
+:is([data-layout="c"], [data-overview]) .fill { height: 6px; border-radius: 99px; background: light-dark(#E6EEF0, #24323A); overflow: hidden; margin-top: 4px; }
+:is([data-layout="c"], [data-overview]) .fill span { display: block; height: 100%; background: var(--blue); border-radius: 99px; }
 
 [data-layout="c"] .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
 [data-layout="c"] table.t { width: 100%; border-collapse: collapse; }
@@ -242,10 +244,10 @@
 [data-layout="c"] .wchip.set { background: light-dark(#FFEDE3, #3A2416); color: var(--orange); }
 /* Phones: each table row becomes a small card (picture, name, total; where-chips underneath). */
 @media (max-width: 700px) {
-  [data-layout="c"] .stats { grid-template-columns: 1fr 1fr; gap: 8px; }
-  [data-layout="c"] .stat { padding: 10px 12px; }
-  [data-layout="c"] .stat .value { font-size: 24px; }
-  [data-layout="c"] .bin-strip { grid-template-columns: 1fr 1fr; gap: 8px; }
+  :is([data-layout="c"], [data-overview]) .stats { grid-template-columns: 1fr 1fr; gap: 8px; }
+  :is([data-layout="c"], [data-overview]) .stat { padding: 10px 12px; }
+  :is([data-layout="c"], [data-overview]) .stat .value { font-size: 24px; }
+  :is([data-layout="c"], [data-overview]) .bin-strip { grid-template-columns: 1fr 1fr; gap: 8px; }
   [data-layout="c"] .t thead, [data-layout="c"] .t .c-color { display: none; }
   [data-layout="c"] .t tr.row {
     display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 6px 12px; align-items: center;
@@ -255,3 +257,11 @@
   [data-layout="c"] .t tr.row td:nth-child(4) { grid-column: 2 / -1; grid-row: 2; }
   [data-layout="c"] .t tr.row td:nth-child(5) { grid-column: 3; grid-row: 1; }
 }
+
+/* ======================================================================
+   D · layout A plus C's overview. The totals and bin cards do the filtering, so there are no chips.
+   ====================================================================== */
+[data-overview] .stat, [data-overview] .bincard { border-radius: 12px; }
+[data-overview] button.stat { display: grid; align-content: start; justify-items: start; text-align: left; font-family: inherit; font-size: inherit; font-weight: 400; line-height: inherit; }
+[data-overview] button.stat[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+[data-overview] .stat .value { font-weight: 700; }

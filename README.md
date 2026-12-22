@@ -13,7 +13,7 @@ Both use the same records (parts, storage locations, sets), so a backup from one
 
 The web app is published with GitHub Pages at **https://drfredrick73.github.io/brick-catalog/**. Open it in Edge, Chrome, or Safari (on the iPad too) and bookmark it. Every change pushed to `main` republishes it within a minute or two; refresh to get it. You can follow each publish in the repo's **Actions** tab.
 
-Layout previews, for choosing a new look ([see all three side by side](https://drfredrick73.github.io/brick-catalog/compare.html)): [A · Workshop](https://drfredrick73.github.io/brick-catalog/layout-a.html), [B · Sorting tray](https://drfredrick73.github.io/brick-catalog/layout-b.html), [C · Inventory board](https://drfredrick73.github.io/brick-catalog/layout-c.html). They run the same app on the same saved collection; only the look differs.
+Layout previews, for choosing a new look ([compare them side by side](https://drfredrick73.github.io/brick-catalog/compare.html)): [A · Workshop](https://drfredrick73.github.io/brick-catalog/layout-a.html), [B · Sorting tray](https://drfredrick73.github.io/brick-catalog/layout-b.html), [C · Inventory board](https://drfredrick73.github.io/brick-catalog/layout-c.html), [D · A with the overview from C](https://drfredrick73.github.io/brick-catalog/layout-d.html). They run the same app on the same saved collection; only the look differs.
 
 One-time setup (already done if the link works): in the repo's **Settings › Pages**, set **Source** to **GitHub Actions**. Pages on a private repo needs a paid GitHub plan; otherwise the repo has to be public.
 

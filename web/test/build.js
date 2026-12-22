@@ -101,7 +101,7 @@ const DATA = {
     check(/^9 of 20/.test(await text(page, '#build-sum')) && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ': works and fits');
     await page.screenshot({ path: out + '/31-' + name + '.png' });
   }
-  await Promise.all([main(), noKey(), fits('index.html', 390, 'phone'), ...['a', 'b', 'c'].flatMap(k =>
+  await Promise.all([main(), noKey(), fits('index.html', 390, 'phone'), ...['a', 'b', 'c', 'd'].flatMap(k =>
     [fits('layout-' + k + '.html', 1280, 'layout-' + k), fits('layout-' + k + '.html', 390, 'layout-' + k + '-phone')])]);
   check(errors.length === 0, 'no JS errors ' + JSON.stringify(errors));
   await browser.close();
