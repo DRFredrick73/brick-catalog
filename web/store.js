@@ -9,7 +9,9 @@
 // LegoSet.status and .locationID.
 
 var Store = (function () {
-  var KEY = "brickcatalog.v1";
+  // compare.html can show the app on made-up parts (?sample), kept apart from the real collection.
+  var SAMPLE = /[?&]sample\b/.test(window.location.search);
+  var KEY = SAMPLE ? "brickcatalog.sample.v1" : "brickcatalog.v1";
   var SETTINGS_KEY = "brickcatalog.settings";
   var listeners = [];
   var data = empty();
@@ -36,6 +38,13 @@ var Store = (function () {
     }
     return data;
   }
+
+  // Another tab or window changed the collection: pick that up, so saving here doesn't undo it.
+  window.addEventListener("storage", function (e) {
+    if (e.key !== KEY && e.key !== null) return;
+    if (!e.newValue) data = empty(); else load();
+    listeners.forEach(function (f) { f(); });
+  });
 
   // Fills in missing fields so older saves and hand-edited backups still open.
   function normalize(d) {

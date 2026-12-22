@@ -423,19 +423,22 @@
   // The preview banner (links between layouts) and, in layout A, the bins in the sidebar.
   function drawPreviewChrome() {
     var names = { a: "A · Workshop", b: "B · Sorting tray", c: "C · Inventory board" };
+    var embedded = /[?&]compare\b/.test(window.location.search); // inside compare.html, which has its own controls
     var bar = $("#preview-bar");
-    if (!bar) {
+    if (!bar && !embedded) {
       bar = document.createElement("div");
       bar.id = "preview-bar";
       bar.className = "preview-bar";
       document.body.insertBefore(bar, document.body.firstChild);
     }
+    var sample = /[?&]sample\b/.test(window.location.search);
     var link = function (file, label, cur) {
-      return '<a href="' + file + location.hash + '"' + (cur ? ' aria-current="page"' : "") + ">" + label + "</a>";
+      return '<a href="' + file + (sample && file.indexOf("layout-") === 0 ? "?sample" : "") + location.hash + '"' + (cur ? ' aria-current="page"' : "") + ">" + label + "</a>";
     };
-    bar.innerHTML = "<span><b>Layout preview " + esc(names[LAYOUT]) + "</b> · your real collection: changes here are saved.</span>" +
+    if (bar) bar.innerHTML = "<span><b>Layout preview " + esc(names[LAYOUT]) + "</b> · " +
+      (sample ? "made-up parts: your own collection isn't touched." : "your real collection: changes here are saved.") + "</span>" +
       '<span class="pv-links">' + link("layout-a.html", "A", LAYOUT === "a") + link("layout-b.html", "B", LAYOUT === "b") +
-      link("layout-c.html", "C", LAYOUT === "c") + link("index.html", "Current app", false) + "</span>";
+      link("layout-c.html", "C", LAYOUT === "c") + link("compare.html", "Side by side", false) + link("index.html", "Current app", false) + "</span>";
     if (LAYOUT !== "a") return;
     var side = $("#side-bins");
     if (!side) {
