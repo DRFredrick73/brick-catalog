@@ -2,3 +2,4 @@
 *.swiftpm/.swiftpm/
 *.swiftpm/.build/
 Secrets.swift
+*-debug.log

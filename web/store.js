@@ -1,4 +1,5 @@
-// The collection, kept in this browser's localStorage.
+// The collection, kept in this browser's localStorage. While the shared collection is open
+// (cloud.js), data is the shared one instead: saves go there, and localStorage isn't touched.
 // Records use the same fields as the Swift app's models (Models.swift):
 //   Holding: one kind of part, in one color, in one place
 //   StorageLocation: a bin, drawer, box, or shelf
@@ -11,6 +12,8 @@
 var Store = (function () {
   var KEY = "brickcatalog.v1";
   var SETTINGS_KEY = "brickcatalog.settings";
+  var ASIDE_KEY = "brickcatalog.v1.before-sharing";
+  var sendShared = null; // where saves go while the shared collection is open
   var listeners = [];
   var data = empty();
 
@@ -39,7 +42,7 @@ var Store = (function () {
 
   // Another tab or window changed the collection: pick that up, so saving here doesn't undo it.
   window.addEventListener("storage", function (e) {
-    if (e.key !== KEY && e.key !== null) return;
+    if (sendShared || (e.key !== KEY && e.key !== null)) return;
     if (!e.newValue) data = empty(); else load();
     listeners.forEach(function (f) { f(); });
   });
@@ -98,6 +101,11 @@ var Store = (function () {
   }
 
   function save() {
+    if (sendShared) {
+      sendShared(data);
+      listeners.forEach(function (f) { f(); });
+      return;
+    }
     try {
       localStorage.setItem(KEY, JSON.stringify(data));
     } catch (e) {
@@ -105,6 +113,39 @@ var Store = (function () {
     }
     listeners.forEach(function (f) { f(); });
   }
+
+  // ---- The shared collection (cloud.js) ----
+  function useShared(send) { sendShared = send; data = empty(); }
+  function leaveShared() {
+    if (!sendShared) return;
+    sendShared = null;
+    data = empty();
+    load();
+    listeners.forEach(function (f) { f(true); });
+  }
+  // Shows what the cloud has. Listeners get true: the change came from somewhere else.
+  function setShared(d) {
+    data = d;
+    listeners.forEach(function (f) { f(true); });
+  }
+  function replaceAll(d) { data = d; save(); }
+  // This browser's own collection, whichever one is open.
+  function localCopy() {
+    try { return normalize(JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { return empty(); }
+  }
+  // After joining the shared collection: this browser's own one is kept, but out of the way.
+  function setAsideLocal() {
+    var raw = localStorage.getItem(KEY);
+    if (!raw) return;
+    try {
+      localStorage.setItem(ASIDE_KEY, raw);
+      localStorage.removeItem(KEY);
+    } catch (e) {
+      // No room for a second copy: leave the original where it is.
+      console.warn("Couldn't put the old copy aside", e);
+    }
+  }
+  function asideCopy() { return localStorage.getItem(ASIDE_KEY); }
 
   function alertBox(msg) {
     if (Store.onError) Store.onError(msg); else console.error(msg);
@@ -158,6 +199,7 @@ var Store = (function () {
   function updateHolding(id, fields) {
     var h = data.holdings.find(function (x) { return x.id === id; });
     if (h) { Object.assign(h, fields); save(); }
+    return !!h;
   }
   function deleteHolding(id) {
     data.holdings = data.holdings.filter(function (x) { return x.id !== id; });
@@ -364,6 +406,8 @@ var Store = (function () {
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
     importSet: importSet, deleteSet: deleteSet, partOutSet: partOutSet, markSetComplete: markSetComplete, updateSet: updateSet,
     checkBuild: checkBuild,
+    normalize: normalize, useShared: useShared, leaveShared: leaveShared, setShared: setShared,
+    replaceAll: replaceAll, localCopy: localCopy, setAsideLocal: setAsideLocal, asideCopy: asideCopy,
     exportJSON: exportJSON, importJSON: importJSON,
     getSetting: getSetting, setSetting: setSetting,
     onError: null

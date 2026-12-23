@@ -25,9 +25,16 @@ Milestones are listed in README.md.
 - A set is `complete` (its pieces stay with it, `Store.placeOf` says "in set") or `parted` (its pieces are in bins). A part can be in both kinds of place at once.
 - Adding loose parts to a bin that already has that part and color adds to that entry (`Store.addLoose`).
 
+## Sharing (Google sign-in, Firebase)
+- `web/cloud.js` syncs the collection through Firestore for two people, each with their own Gmail. It's off while `web/firebase-config.js` is `null`.
+- The repository is public: never commit the real addresses or any collection data. The real rules are in the Firebase console; `firestore.rules` is the copy with placeholders. A change to the rules has to be pasted into the console by the owner.
+- Records are packed into 64 documents (the free plan counts document reads), and saves send only changed fields. Read the notes at the top of `cloud.js` before changing how it stores things, because real data depends on it.
+- `Store.normalize` also runs on shared data, so new record fields need a default there. Someone may still have the older version open.
+
 ## Before pushing web changes
 - Run the end-to-end test: `NODE_PATH=$(npm root -g) node web/test/e2e.js <screenshot folder>`. Every line must be `ok:`.
   Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?". All are independent, so run them at the same time.
+- After changing `store.js`, `cloud.js` or `firestore.rules`, also run `web/test/cloud.js` (the command is at the top of the file). It uses Firebase's local emulators, so real Google sign-in is confirmed by the owner.
   It mocks Rebrickable (the API host isn't reachable from cloud sessions), so real API behavior is confirmed by the owner.
 - After pushing, check the publish run (`gh run list -R DRFredrick73/brick-catalog -L 1`) and that the site loads.
 - Keep saved data loading: don't rename localStorage keys (`brickcatalog.v1`, `brickcatalog.settings`) or record fields without converting old data in `Store.normalize`.

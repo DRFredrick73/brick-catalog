@@ -19,6 +19,10 @@ You can also run it without the internet address: open `web/index.html` from a c
 
 Your collection is saved in the browser you use, separately for each device and for each address (the Pages link and a local copy don't share data). Use **Settings › Download backup** now and then: clearing browsing data erases the collection, and the backup file restores it or moves it to another browser or device.
 
+### Sharing one collection
+
+The app can keep one collection online that several people open with their own Google accounts, from any computer. It uses a free [Firebase](https://firebase.google.com) project, set in `web/firebase-config.js` (`null` turns sharing off). Only the addresses in the project's Firestore rules can open it; `firestore.rules` is a template for them. Sign in under **Settings › Shared collection**. The backup file works the same way as before.
+
 ## Open the iPad app
 
 1. Install **Swift Playgrounds** and **Working Copy** from the App Store.
