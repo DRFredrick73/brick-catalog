@@ -5,20 +5,33 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // The people who can use the app at all.
+    // The people who can use the app at all. The first one is the app's owner,
+    // who can also see who's using it.
+    function people() {
+      return [
+        'your.address@gmail.com',
+        'brother.address@gmail.com'
+      ];
+    }
     function person() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email in [
-          'your.address@gmail.com',
-          'brother.address@gmail.com'
-        ];
+        && request.auth.token.email in people();
     }
     function me() { return request.auth.token.email; }
 
     // Each person's own things (their Rebrickable key): only for them.
     match /users/{uid} {
       allow read, write: if person() && request.auth.uid == uid;
+    }
+
+    // When each person last used the app. They can only write their own, with the real time.
+    match /presence/{uid} {
+      allow read: if person() && me() == people()[0];
+      allow create, update: if person() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'seen'])
+        && request.resource.data.email == me()
+        && request.resource.data.seen == request.time;
     }
 
     // Collections. Each has a name, an owner and its members, and only members can open it.

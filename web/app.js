@@ -1251,6 +1251,7 @@
     el.className = "account " + (Cloud.active ? Cloud.sync : "");
     el.textContent = Cloud.active ? SYNC_TEXT[Cloud.sync] : Cloud.state === "signedOut" ? "Sign in to share" :
       Cloud.state === "loading" ? "Opening…" : Cloud.state === "joining" ? "Saving…" : "Signed in";
+    drawActive();
     var pick = $("#project"), list = Cloud.projects;
     $("#switcher").hidden = list.length < 2;
     pick.innerHTML = list.map(function (p) {
@@ -1258,6 +1259,40 @@
     }).join("");
     pick.disabled = Cloud.state === "joining";
     el.title = Cloud.sync === "offline" ? "Changes are kept in this browser and sent when you're back online." : Cloud.email;
+  }
+
+  // For the app's owner: who else is using it now, under the menu and in Settings.
+  var ACTIVE = 5 * 60000; // the app says "still here" every 2 minutes
+  function isActive(p) { return Date.now() - p.seen < ACTIVE; }
+  function lastActive(p) {
+    if (isActive(p)) return "Active now";
+    var min = Math.round((Date.now() - p.seen) / 60000), d = new Date(p.seen);
+    if (min < 60) return "Last active " + min + " minutes ago";
+    var time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    var midnight = new Date().setHours(0, 0, 0, 0);
+    if (p.seen >= midnight) return "Last active today at " + time;
+    return "Last active " + d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" }) + " at " + time;
+  }
+  function drawActive() {
+    var el = $("#active-now");
+    var others = (Cloud.people || []).filter(function (p) { return p.email !== Cloud.email && isActive(p); });
+    el.hidden = !others.length;
+    el.textContent = others.length === 1 ? others[0].email.split("@")[0] + " is active" : others.length + " others are active";
+    var list = $("#people-now");
+    if (list) list.innerHTML = peopleRows();
+  }
+  function peopleRows() {
+    return (Cloud.people || []).map(function (p) {
+      return '<li><span><span class="' + (isActive(p) ? "dot-now" : "dot-away") + '"></span>' + esc(p.email) + (p.email === Cloud.email ? " (you)" : "") +
+        '</span><span class="muted">' + esc(lastActive(p)) + "</span></li>";
+    }).join("");
+  }
+  setInterval(drawActive, 30000); // people go quiet without any news arriving
+  function peopleSection() {
+    if (!Cloud.active || Cloud.oldRules) return "";
+    if (!Cloud.people) return '<p class="muted small">The person who runs this app can see when you last used it.</p>';
+    return '<h3 style="margin:22px 0 6px">Who\'s using the app</h3><ul class="people" id="people-now">' + peopleRows() + "</ul>" +
+      '<p class="muted small">Only you can see this. People show up here after they first sign in, and count as active for about 5 minutes after they last had the app in front of them.</p>';
   }
 
   // Shown instead of every screen until a collection is open.
@@ -1314,7 +1349,7 @@
       '<ul class="list" id="collections">' + Cloud.projects.map(collectionRow).join("") + "</ul>" +
       (Cloud.oldRules
         ? '<p id="old-rules">Separate collections, and saving your Rebrickable key to your sign-in, start working once the new rules are published in Firebase. Then reload this page.</p>'
-        : newCollectionForm()) + error + "</section>";
+        : newCollectionForm()) + peopleSection() + error + "</section>";
   }
   function collectionRow(p) {
     var open = p.id === Cloud.project, mine = p.owner === Cloud.email;
@@ -1541,7 +1576,7 @@
   var cloudState = "", openID = "";
   Cloud.onChange(function () {
     drawAccount();
-    var now = JSON.stringify([Cloud.state, Cloud.slow, Cloud.error, Cloud.project, Cloud.projects, Cloud.oldRules, Cloud.keyVersion]);
+    var now = JSON.stringify([Cloud.state, Cloud.slow, Cloud.error, Cloud.project, Cloud.projects, Cloud.oldRules, Cloud.keyVersion, !!Cloud.people]);
     if (now === cloudState) return; // only the saved/saving label changed
     cloudState = now;
     if (Cloud.project !== openID) {

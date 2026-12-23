@@ -5,6 +5,8 @@
 // members can open it (firestore.rules). "main" is the first one, from before there were several: it
 // has no such document until someone sets its members, and until then everyone who can sign in can open it.
 // users/<uid> holds a person's own Rebrickable key.
+// presence/<uid> holds when a person last used the app. Only the app's owner can read it: the first
+// address in the rules. The app isn't told who that is; it asks for the list and is refused, or not.
 //
 // How parts are stored: every record (part entry, location, set) is one item in the map "r" of one of
 // SHARDS documents, catalog/<id>/shards/00 to 63, picked by the record's id. Opening the app then
@@ -58,6 +60,7 @@ var Cloud = (function () {
     projects: [],  // this person's collections: { id, name, owner, members }; members is null when open to everyone
     project: "",   // the open one's id
     keyVersion: 0, // goes up when the Rebrickable key arrives from this person's account
+    people: null,  // for the app's owner: everyone who has used the app, { email, seen (ms) }, latest first
     oldRules: false, // the Firebase console still has the rules from before there were several collections
     get current() { return find(api.project) || { id: api.project, name: MAIN_NAME, owner: "", members: null }; },
     get active() { return api.state === "ready"; },
@@ -106,35 +109,40 @@ var Cloud = (function () {
     return out;
   }
 
-  function send(diff) {
-    var FieldValue = firebase.firestore.FieldValue;
-    var byShard = {};
+  // Turns changes into what's written: like changes(), but with counts as this page's running totals.
+  // Plain data, so it can be noted down first; writing it twice does no harm.
+  function toItems(diff) {
+    var items = {};
     Object.keys(diff).forEach(function (key) {
-      var item = diff[key], value;
-      if (item === null) {
-        value = FieldValue.delete();
+      var item = diff[key];
+      if (item === null) { delete added[key]; items[key] = null; return; }
+      var value = items[key] = {};
+      if (item.id) { // a new record
         delete added[key];
-      } else {
-        value = {};
-        if (item.id) { // a new record
-          delete added[key];
-          if (leftover[key]) value.add = FieldValue.delete();
-          delete leftover[key];
-        }
-        Object.keys(item).forEach(function (f) {
-          var v = item[f];
-          if (!v || typeof v !== "object") { value[f] = v; return; }
-          var mine = added[key] || (added[key] = {});
-          mine[f] = (mine[f] || 0) + v.add - (belowZero[key] || 0);
-          value.add = value.add || {};
-          value.add[f] = {};
-          value.add[f][PAGE] = mine[f];
-        });
-        delete belowZero[key];
+        if (leftover[key]) value.add = null; // cleared
+        delete leftover[key];
       }
-      var s = shardOf(key);
+      Object.keys(item).forEach(function (f) {
+        var v = item[f];
+        if (!v || typeof v !== "object") { value[f] = v; return; }
+        var mine = added[key] || (added[key] = {});
+        mine[f] = (mine[f] || 0) + v.add - (belowZero[key] || 0);
+        value.add = value.add || {};
+        value.add[f] = {};
+        value.add[f][PAGE] = mine[f];
+      });
+      delete belowZero[key];
+    });
+    return items;
+  }
+
+  function write(items) {
+    var gone = firebase.firestore.FieldValue.delete();
+    var byShard = {};
+    Object.keys(items).forEach(function (key) {
+      var item = items[key], s = shardOf(key);
       var group = byShard[s] || (byShard[s] = { r: {}, size: 0 });
-      group.r[key] = value;
+      group.r[key] = item === null ? gone : item.add === null ? Object.assign({}, item, { add: gone }) : item;
       group.size += JSON.stringify(item).length + key.length;
     });
     // One batch, so a save arrives whole. Only a huge one is split, to stay under Firestore's 10 MB.
@@ -147,6 +155,40 @@ var Cloud = (function () {
     return Promise.all(batches.map(function (b) { return b.commit(); }));
   }
 
+  // Firestore needs a moment to store a save, and a page closed before that would lose it. So each
+  // save is first noted in localStorage, which is instant, and crossed off once Firestore has it.
+  // Notes left by a closed page are sent when the collection is next opened.
+  var NOTE = "brickcatalog.unsent.", noteCount = 0;
+  var TAB = sessionValue("brickcatalog.tab"); // stays the same when this tab is reloaded
+  function sessionValue(name) {
+    try {
+      var v = sessionStorage.getItem(name) || Math.random().toString(36).slice(2);
+      sessionStorage.setItem(name, v);
+      return v;
+    } catch (e) { return PAGE; }
+  }
+  function note(items) {
+    var key = NOTE + Date.now() + "." + PAGE + "." + String(noteCount++).padStart(6, "0");
+    try {
+      localStorage.setItem(key, JSON.stringify({ place: user.uid + "/" + api.project, page: PAGE, tab: TAB, at: Date.now(), items: items }));
+    } catch (e) { return ""; } // no room: Firestore still gets it, just not instantly
+    return key;
+  }
+  function sendNotes() {
+    var place = user.uid + "/" + api.project, later = false;
+    Object.keys(localStorage).filter(function (k) { return k.indexOf(NOTE) === 0; }).sort().forEach(function (key) {
+      var n = null;
+      try { n = JSON.parse(localStorage.getItem(key)); } catch (e) { /* unreadable */ }
+      if (!n) { localStorage.removeItem(key); return; }
+      if (n.place !== place || n.page === PAGE) return;
+      // A fresh note from another tab: that tab is probably open and about to cross it off itself.
+      if (n.tab !== TAB && Date.now() - n.at < 10000) { later = true; return; }
+      write(n.items).catch(function (e) { console.error("Couldn't send an earlier change", e); });
+      settle(key);
+    });
+    if (later) setTimeout(function () { if (user && user.uid + "/" + api.project === place) sendNotes(); }, 11000);
+  }
+
   function shards() { return db.collection("catalog").doc(api.project).collection("shards"); }
 
   // Called by Store on every save while the shared collection is open.
@@ -154,9 +196,10 @@ var Cloud = (function () {
     var now = records(Store.normalize(data)); // every field filled in; Firestore refuses undefined
     var diff = changes(shared, now);
     if (!Object.keys(diff).length) return;
-    lastWrite = send(diff);
+    var items = toItems(diff), noted = note(items);
+    lastWrite = write(items);
     shared = now;
-    settle();
+    settle(noted);
     if (api.state === "ready") set({ sync: navigator.onLine ? "saving" : "offline" });
     lastWrite.catch(function (e) {
       console.error("Couldn't save to the shared collection", e);
@@ -201,9 +244,10 @@ var Cloud = (function () {
   // News that was already on its way when something was saved here doesn't have that save in it yet,
   // and would show the old count for a moment. So it waits until Firestore has taken the save in.
   function hold() { return settling > 0 || api.state === "joining"; }
-  function settle() {
+  function settle(noted) {
     settling++;
     var done = function () {
+      if (noted) localStorage.removeItem(noted);
       // A moment later, because Firestore hands over its news just after answering.
       setTimeout(function () { settling--; catchUp(); }, 10);
     };
@@ -333,6 +377,7 @@ var Cloud = (function () {
     last[user.uid] = id;
     Store.setSetting("project", last);
     slowTimer = setTimeout(function () { if (api.state === "loading") set({ slow: true }); }, 12000);
+    sendNotes();
     stopParts = shards().onSnapshot({ includeMetadataChanges: true }, function (snap) { lastSnap = snap; onSnapshot(snap); }, function (e) {
       stopParts = null;
       if (e.code !== "permission-denied") { onListenError(e); return; }
@@ -415,6 +460,42 @@ var Cloud = (function () {
     }, function (e) {
       if (e.code === "permission-denied") set({ oldRules: true }); // the key stays in this browser
     }));
+  }
+
+  // ---- Who's using the app ----
+  var BEAT = 2 * 60000;       // how often to say "still here"
+  var IDLE = 15 * 60000;      // not a click or key for this long: not using it, even if it's open
+  var lastInput = Date.now();
+  ["pointerdown", "keydown", "wheel"].forEach(function (ev) {
+    window.addEventListener(ev, function () { lastInput = Date.now(); }, { passive: true, capture: true });
+  });
+
+  function watchPresence() {
+    var ref = db.collection("presence").doc(user.uid), email = user.email, last = 0, stopped = false;
+    var beat = function () {
+      var now = Date.now();
+      if (stopped || document.hidden || !navigator.onLine || now - lastInput > IDLE || now - last < BEAT - 1000) return;
+      last = now;
+      ref.set({ email: email, seen: firebase.firestore.FieldValue.serverTimestamp() })
+        .catch(function () { stopped = true; }); // the rules don't have this yet
+    };
+    // Opening the app, or coming back to it, counts as using it.
+    var back = function () { if (!document.hidden) { lastInput = Date.now(); beat(); } };
+    back();
+    var timer = setInterval(beat, 20000);
+    document.addEventListener("visibilitychange", back);
+    stopPerson.push(function () {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", back);
+    });
+    stopPerson.push(db.collection("presence").onSnapshot(function (snap) {
+      var people = snap.docs.map(function (doc) {
+        var d = doc.data({ serverTimestamps: "estimate" });
+        return { email: String(d.email || "?"), seen: d.seen ? d.seen.toMillis() : 0 };
+      });
+      set({ people: people.sort(function (a, b) { return b.seen - a.seen; }) });
+    }, function () { set({ people: null }); })); // not the app's owner
   }
 
   // ---- Bringing in the parts this browser already had ----
@@ -507,6 +588,7 @@ var Cloud = (function () {
     else slowTimer = setTimeout(function () { if (api.state === "loading") set({ slow: true }); }, 12000);
     watchProjects();
     watchKey();
+    watchPresence();
   }
 
   function close() {
@@ -516,7 +598,7 @@ var Cloud = (function () {
     Store.setSetting("sharedSignedIn", false);
     Store.useAccountKey(null);
     Store.leaveShared();
-    set({ state: "signedOut", email: "", sync: "", plan: null, slow: false, projects: [], project: "", oldRules: false });
+    set({ state: "signedOut", email: "", sync: "", plan: null, slow: false, projects: [], project: "", people: null, oldRules: false });
   }
 
   async function start() {

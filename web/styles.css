@@ -274,6 +274,10 @@ button.stat[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 
 .account[hidden] { display: none; }
 .account:hover { background: rgba(255,255,255,.07); }
 .account::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #8B93A1; flex: none; }
+.account.active-now { margin-top: -18px; }
+.account.active-now::before, .dot-now { background: #4CC38A; }
+.dot-now, .dot-away { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+.dot-away { background: var(--muted); }
 .account.saved::before { background: #4CC38A; }
 .account.saving::before { background: #7EA6FF; }
 .account.offline::before { background: #FF9A5C; }

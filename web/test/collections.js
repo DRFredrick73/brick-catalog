@@ -167,6 +167,27 @@ const attempt = (page, code) => page.evaluate(code => new Function('db', 'V', 'r
   await dan.selectOption('#project', { label: 'My house' });
   check(await until(dan, 'b', 6), 'and puts them there');
 
+  // ---- Who's using the app: only for its owner, the first address in the rules
+  await settings(dan); await dan.waitForSelector('#people-now li:has-text("alice")');
+  const rows = await dan.$$eval('#people-now li', e => e.map(x => x.textContent).sort());
+  check(rows.length === 3 && rows.every(t => /Active now/.test(t)) && /\(you\)/.test(rows[2]), 'the owner sees who is active: ' + rows.length);
+  check(/2 others are active/.test(await dan.textContent('#active-now')), 'also under the menu');
+  await dan.screenshot({ path: out + '/collections-active.png' });
+  await settings(bro);
+  check(!await bro.$('#people-now') && !await bro.isVisible('#active-now') && /can see when you last used it/.test(await bro.textContent('#main')), "others don't get the list, and are told about it");
+  const broID = await bro.evaluate(() => firebase.auth().currentUser.uid), now = 'V.serverTimestamp()';
+  const fakes = [`db.collection('presence').get({source:'server'})`, `db.doc('presence/${danID}').get({source:'server'})`, `db.doc('presence/${broID}').get({source:'server'})`,
+    `db.doc('presence/${danID}').set({email:'${BROTHER}',seen:${now}})`, `db.doc('presence/${broID}').set({email:'${DAN}',seen:${now}})`,
+    `db.doc('presence/${broID}').set({email:'${BROTHER}',seen:new Date(2030,1,1)})`, `db.doc('presence/${broID}').delete()`];
+  const got = [];
+  for (const t of fakes) got.push(await attempt(bro, t));
+  check(got.every(r => r === 'permission-denied'), "nor can they read it, or fake anyone's: " + got.filter(r => r !== 'permission-denied').length + ' got through');
+  check(await attempt(bro, `db.doc('presence/${broID}').set({email:'${BROTHER}',seen:${now}})`) === 'allowed', 'their own, with the real time, is fine');
+  await dan.evaluate(() => { const real = Date.now; Date.now = () => real() + 20 * 60000; Cloud.people = Cloud.people.slice(); location.hash = '#parts'; });
+  await settings(dan); await dan.waitForSelector('#people-now');
+  check(/alice.*Last active (19|20|21) minutes ago/.test(await dan.$$eval('#people-now li', e => e.map(x => x.textContent).join('|'))) && !await dan.isVisible('#active-now'), 'later on: shows when they were last active');
+  await dan.reload(); await saved(dan);
+
   // Deleting
   await settings(dan);
   check(!await dan.$('#collections .row:has-text("Family bricks") [data-remove]'), "the first collection can't be deleted");

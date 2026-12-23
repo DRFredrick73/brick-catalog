@@ -29,6 +29,7 @@ Milestones are listed in README.md.
 - `web/cloud.js` syncs through Firestore. The project is set in `web/firebase-config.js` (`null` turns sharing off).
 - There can be several collections, each with a name, an owner and members (Gmail addresses); only members can open it. The first one (`main`) is open to everyone who can sign in until someone sets its members in the app. Before adding anyone else to the list in the rules, make sure that has been done.
 - Who can sign in at all is the list in the Firebase rules (two people for now). Each person's Rebrickable key is in `users/<uid>`, readable only by them.
+- The first address in the rules is the app's owner, who alone can see who's using the app and when they last did (`presence/<uid>`).
 - The repository is public: never commit the real addresses or any collection data. The real rules are in the Firebase console; `firestore.rules` is the copy with placeholders. A change to the rules has to be pasted into the console by the owner.
 - Records are packed into 64 documents (the free plan counts document reads), and saves send only changed fields. Read the notes at the top of `cloud.js` before changing how it stores things, because real data depends on it.
 - `Store.normalize` also runs on shared data, so new record fields need a default there. Someone may still have the older version open.

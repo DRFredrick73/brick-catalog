@@ -98,11 +98,17 @@ const DAN = 'your.address@gmail.com', BROTHER = 'brother.address@gmail.com', STR
   for (let i = 0; i < 12; i++) {
     await dan.evaluate(() => { Store.addLoose({ partNumber: 'r', partName: 'Reload', quantity: 1 }); });
     want++;
-    if (i % 2) await until(bro, 'r', want); else await dan.waitForTimeout(20 + i * 3);
+    if (i % 2) await until(bro, 'r', want); else await dan.waitForTimeout(i * 5);
     await dan.reload(); await saved(dan);
   }
   await dan.waitForTimeout(300);
   check(await until(dan, 'r', want) && await until(bro, 'r', want), 'reloading right after a save: every save counts exactly once');
+
+  await dan.evaluate(() => { Store.addLoose({ partNumber: 'r', partName: 'Reload', quantity: 1 }); location.reload(); }).catch(() => {});
+  want++;
+  check(await until(bro, 'r', want), 'even in the same instant');
+  await dan.waitForFunction(() => window.Cloud && Cloud.sync === 'saved' && !Object.keys(localStorage).some(k => k.includes('unsent')));
+  check(true, 'and nothing is left waiting');
 
   // Taking the same pieces out at once goes below zero between them; counting on from there is right
   await Promise.all([dan, bro].map(p => p.evaluate(() => { const h = Store.data.holdings.find(h => h.partNumber === 'r'); Store.updateHolding(h.id, { quantity: h.quantity - 80 }); })));
