@@ -123,6 +123,16 @@ const server = http.createServer((req, res) => {
   await Promise.all([add(dan, 100), add(bro, 1000), add(dan, 1)]);
   check(await until(dan, '3001', 1115) && await until(bro, '3001', 1115), 'adding to the same bin at the same moment: both count');
 
+  // Quick adds: a late message from the cloud never shows an older count
+  const drops = await dan.evaluate(async () => {
+    const total = () => Store.data.holdings.reduce((s, h) => s + h.quantity, 0);
+    let last = total(), drops = 0;
+    Store.onChange(() => { if (total() < last) drops++; last = total(); });
+    for (let i = 0; i < 60; i++) { Store.addLoose({ partNumber: 'q', partName: 'Quick', quantity: 1 }); await new Promise(r => setTimeout(r, Math.random() * 25)); }
+    return drops;
+  });
+  check(drops === 0 && await until(bro, 'q', 60), 'quick adds never jump back (' + drops + ')');
+
   // One person's edit form is open while the other adds
   await dan.click('#parts-list .row:has-text("Brick 2 x 4")'); await dan.click('#dock #part-places .row');
   await dan.fill('#f-notes', 'sorted'); await dan.fill('#f-qty', '1110');

@@ -23,7 +23,8 @@ var Cloud = (function () {
   var shared = null;       // what the cloud has, as records by key; saves are compared with this
   var belowZero = {};      // counts that two people took below zero between them
   var serverSeen = false;  // has the server (not just this browser's cache) answered yet?
-  var waiting = null;      // news that arrived while this browser's parts were being added
+  var waiting = null;      // the latest news that arrived while it had to wait (see hold)
+  var settling = 0;        // saves that Firestore hasn't taken in yet
   var lastWrite = Promise.resolve();
   var listeners = [];
 
@@ -121,6 +122,8 @@ var Cloud = (function () {
     if (!Object.keys(diff).length) return;
     lastWrite = send(diff);
     shared = now;
+    settle();
+    if (api.state === "ready") set({ sync: navigator.onLine ? "saving" : "offline" });
     lastWrite.catch(function (e) {
       console.error("Couldn't save to the shared collection", e);
       if (Store.onError) Store.onError("That change couldn't be saved to the shared collection (" + (e.code || e.message) + ").");
@@ -154,8 +157,27 @@ var Cloud = (function () {
     return data;
   }
 
+  // News that was already on its way when something was saved here doesn't have that save in it yet,
+  // and would show the old count for a moment. So it waits until Firestore has taken the save in.
+  function hold() { return settling > 0 || api.state === "joining"; }
+  function settle() {
+    settling++;
+    var done = function () {
+      // A moment later, because Firestore hands over its news just after answering.
+      setTimeout(function () { settling--; catchUp(); }, 10);
+    };
+    // Firestore works in order: this is answered after the save before it (offline too).
+    shards().doc("00").get({ source: "cache" }).then(done, done);
+  }
+  function catchUp() {
+    if (hold() || !waiting || !user) return;
+    var snap = waiting;
+    waiting = null;
+    onSnapshot(snap);
+  }
+
   function onSnapshot(snap) {
-    if (api.state === "joining") { waiting = snap; return; }
+    if (hold()) { waiting = snap; return; }
     var fromServer = !snap.metadata.fromCache;
     // This browser's saved copy is only good enough if it was once complete, for this person.
     if (!serverSeen && !fromServer && Store.getSetting("sharedSynced", "") !== user.uid) return;
@@ -251,8 +273,7 @@ var Cloud = (function () {
       Store.setAsideLocal();
       clearTimeout(slowTimer);
       set({ state: "ready", sync: "saved", slow: false, plan: null });
-      if (waiting) onSnapshot(waiting);
-      waiting = null;
+      catchUp();
     };
     if (!addMine) { done(); return Promise.resolve(); }
     set({ state: "joining" });
@@ -292,7 +313,7 @@ var Cloud = (function () {
   function close() {
     clearTimeout(slowTimer);
     if (unsubscribe) unsubscribe();
-    unsubscribe = null; user = null; shared = null;
+    unsubscribe = null; user = null; shared = null; waiting = null;
     Store.setSetting("sharedSignedIn", false);
     Store.leaveShared();
     set({ state: "signedOut", email: "", sync: "", plan: null, slow: false });
