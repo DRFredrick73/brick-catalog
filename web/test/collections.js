@@ -110,8 +110,13 @@ const attempt = (page, code) => page.evaluate(code => new Function('db', 'V', 'r
   await Promise.all([dan, bro].map(p => p.evaluate(([id, line]) => { Store.addWants(id, [line]); }, [listID, want('3001', 2)])));
   for (const p of [dan, bro]) await p.waitForFunction(() => Store.data.wants.find(w => w.partNumber === '3001').quantity === 24);
   check(true, 'two people adding to a list at once both count');
+  await Promise.all([[dan, '1-1'], [bro, '2-1']].map(([p, n]) => p.evaluate(([id, n]) => { Store.addWants(id, [], { setNumber: n, name: 'Set ' + n }); }, [listID, n])));
+  for (const p of [dan, bro]) await p.waitForFunction(id => Store.listSets(id).length === 2, listID);
+  await bro.evaluate(id => { Store.addWants(id, [], { setNumber: '1-1', name: 'Set 1-1' }); }, listID);
+  await dan.waitForFunction(id => Store.listSets(id).find(s => s.setNumber === '1-1').copies === 2, listID);
+  check(true, 'two people adding a set each: both see both');
   await bro.evaluate(id => Store.deleteList(id), listID);
-  await dan.waitForFunction(() => !Store.data.lists.length && !Store.data.wants.length && /List not found/.test(document.querySelector('#main').textContent));
+  await dan.waitForFunction(() => !Store.data.lists.length && !Store.data.wants.length && !Store.data.listSets.length && /List not found/.test(document.querySelector('#main').textContent));
   check(await qty(dan, '3001') === 15, 'deleting it leaves the parts alone');
   await saved(dan); await saved(bro);
 

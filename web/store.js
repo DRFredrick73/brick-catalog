@@ -11,9 +11,11 @@
 //   Need: one kind of part, in one color, that a set in pieces is made of, for one copy.
 //     lost: how many, over all copies, are gone for good.
 //   BuildList: something to build or wish for. Nothing on it counts as owned.
+//   ListSet: a set whose parts were added to a list, to show what the list is made of. The parts themselves are
+//     pooled in Wants, so this changes no count. copies: how many times it was added.
 //   Want: one kind of part, in one color, that a list needs, for one copy. No color (-1) means any will do.
 // Fields and records added after the Swift app (port them there): StorageLocation.purpose,
-// LegoSet.status, .locationID, .rank and .tag, Need, BuildList and Want.
+// LegoSet.status, .locationID, .rank and .tag, Need, BuildList, ListSet and Want.
 //
 // How sets in pieces are counted (tally): pieces logged in bins are matched with what the sets still
 // need, in the sets' order. What's left to find is "not located": owned, but nobody knows where. So for
@@ -30,7 +32,7 @@ var Store = (function () {
   var data = empty();
 
   function empty() {
-    return { version: 1, holdings: [], locations: [], sets: [], needs: [], lists: [], wants: [] };
+    return { version: 1, holdings: [], locations: [], sets: [], needs: [], lists: [], listSets: [], wants: [] };
   }
 
   function uid() {
@@ -143,6 +145,13 @@ var Store = (function () {
       };
       listIDs[list.id] = true;
       return list;
+    });
+    (d.listSets || []).forEach(function (s) {
+      if (!listIDs[s.listID]) return;
+      out.listSets.push({
+        id: s.id || uid(), listID: s.listID, setNumber: String(s.setNumber || "?"), name: String(s.name || s.setNumber || "Set"),
+        imageURL: String(s.imageURL || ""), copies: Math.max(1, parseInt(s.copies, 10) || 1), addedAt: s.addedAt || now()
+      });
     });
     (d.wants || []).forEach(function (w) {
       if (!listIDs[w.listID]) return; // its list was deleted while someone else added to it
@@ -776,6 +785,24 @@ var Store = (function () {
   // ---- Build lists ----
   function listByID(id) { return data.lists.find(function (l) { return l.id === id; }) || null; }
   function wantsOf(id) { return data.wants.filter(function (w) { return w.listID === id; }); }
+  // The sets a list's parts came from, the first added first. Lists from before ListSets only know their first one.
+  function listSets(id) {
+    var list = listByID(id), sets = data.listSets.filter(function (s) { return s.listID === id; });
+    sets.sort(function (a, b) { return a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : a.id < b.id ? -1 : 1; });
+    if (list && list.setNumber && !sets.some(function (s) { return s.setNumber === list.setNumber; }))
+      sets.unshift(newListSet(list, { setNumber: list.setNumber, name: "Set " + list.setNumber, imageURL: list.imageURL }, list.addedAt));
+    return sets;
+  }
+  function newListSet(list, set, addedAt) {
+    return { id: list.id + "_" + set.setNumber, listID: list.id, setNumber: set.setNumber, name: set.name,
+      imageURL: set.imageURL || "", copies: 1, addedAt: addedAt || now() };
+  }
+  function putListSet(list, set) {
+    var had = listSets(list.id).find(function (s) { return s.setNumber === set.setNumber; });
+    if (!had) { data.listSets.push(newListSet(list, set)); return; }
+    had.copies++;
+    if (data.listSets.indexOf(had) < 0) { had.name = set.name; data.listSets.push(had); }
+  }
   // Adds parts to a list, onto the ones already there. A new list and its parts are one save.
   function putWants(list, lines) {
     var byKey = {};
@@ -788,17 +815,20 @@ var Store = (function () {
       data.wants.push(byKey[k] = Object.assign({ id: list.id + "_" + k.replace(/[^a-z0-9]+/g, "_"), listID: list.id, quantity: line.quantity }, partFields(line)));
     });
   }
-  function addList(fields, lines) {
+  // set: the set the lines are from, if they're from one.
+  function addList(fields, lines, set) {
     var list = normalize({ lists: [Object.assign({}, fields, { id: uid(), addedAt: now() })] }).lists[0];
     data.lists.push(list);
     putWants(list, lines || []);
+    if (set) data.listSets.push(newListSet(list, set));
     save();
     return list;
   }
-  function addWants(id, lines) {
+  function addWants(id, lines, set) {
     var list = listByID(id);
     if (!list) return false;
     putWants(list, lines);
+    if (set) putListSet(list, set);
     save();
     return true;
   }
@@ -809,6 +839,7 @@ var Store = (function () {
   function deleteList(id) {
     data.lists = data.lists.filter(function (l) { return l.id !== id; });
     data.wants = data.wants.filter(function (w) { return w.listID !== id; });
+    data.listSets = data.listSets.filter(function (s) { return s.listID !== id; });
     save();
   }
   // How many of a part a list needs, for one copy. 0 takes it off.
@@ -979,7 +1010,7 @@ var Store = (function () {
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
     importSet: importSet, deleteSet: deleteSet, partOutSet: partOutSet, rebuildSet: rebuildSet, updateSet: updateSet,
     checkBuild: checkBuild,
-    list: listByID, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
+    list: listByID, listSets: listSets, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
     stock: stock, listLines: listLines, matchStock: matchStock, sumRows: sumRows, sharedParts: sharedParts,
     normalize: normalize, useShared: useShared, leaveShared: leaveShared, setShared: setShared,
     replaceAll: replaceAll, localCopy: localCopy, setAsideLocal: setAsideLocal, asideCopy: asideCopy,

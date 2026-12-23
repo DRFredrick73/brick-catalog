@@ -29,6 +29,9 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
       if (p.endsWith('/lego/colors/')) return json({ next: null, results: Object.keys(C).map(n => ({ id: C[n][0], name: n, rgb: C[n][1] })).concat([{ id: -1, name: '[Unknown]', rgb: '' }, { id: 9999, name: '[Any Color]', rgb: '05131D' }]) });
       if (p.endsWith('/sets/31313-1/')) return json({ set_num: '31313-1', name: 'Robot <EV3>', year: 2013, theme_id: 1, num_parts: 26, set_img_url: '' });
       if (p.endsWith('/sets/31313-1/parts/')) return json({ next: null, results: [row('3673', 'Black', 20), row('3673', 'Black', 1, true), row('3001', 'Blue', 6)] });
+      const pic = (c) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 60"><rect x="10" y="15" width="60" height="35" fill="${c}"/></svg>`);
+      const extra = p.match(/\/sets\/50(\d)-1\/(parts\/)?$/);
+      if (extra) return json(extra[2] ? { next: null, results: [row('3023', 'Red', 1)] } : { set_num: `50${extra[1]}-1`, name: 'Extra ' + extra[1], year: 2000, num_parts: 1, set_img_url: pic(['tomato', 'gold', 'teal', 'navy', 'plum', 'gray'][extra[1]]) });
       if (p.endsWith('/sets/77-1/')) { await new Promise(r => setTimeout(r, 700)); return json({ set_num: '77-1', name: 'Slow', year: 2013, num_parts: 1 }); }
       if (p.endsWith('/sets/77-1/parts/')) return json({ next: null, results: [row('3001', 'Red', 1)] });
       if (p.endsWith('/parts/3001/colors/')) return json({ next: null, results: [{ color_id: 4 }, { color_id: 1 }] });
@@ -138,6 +141,30 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   // From "Can I build it?"
   await page.click('#tabs a[href="#build"]'); await page.fill('#build-number', '31313'); await page.click('#build-btn'); await page.click('#build-save');
   await page.waitForSelector('#want-list'); check(await text('h1') === 'Robot <EV3>', 'a checked set can be saved as a list');
+
+  // Several sets in one list
+  await page.click('#tabs a[href="#lists"]'); await page.click('#new-list'); await page.fill('#nl-name', 'Many sets'); await page.fill('#nl-number', '500'); await page.click('#nl-ok'); await page.waitForSelector('#want-list');
+  check((await page.$$('.collage.n1 img')).length === 1 && !(await page.$('#list-sets')), 'one set: its own picture');
+  const addSet = async n => { await page.click('#l-add'); await page.fill('#nl-number', n); await page.click('#nl-ok'); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
+  for (const [n, count] of [['501', 2], ['502', 3], ['502', 3], ['503', 4], ['504', 4]]) {
+    await addSet(n); check((await page.$$(`.collage.n${count} img`)).length === count, `with set ${n}: ${count} pictures`);
+    if (count > 1) await (await page.$('.detail')).screenshot({ path: `${out}/66-collage-${n}.png` });
+  }
+  check((await page.$$('#list-sets li')).length === 5 && /Extra 2 ×2/.test(await text('#list-sets')) && /^6,/.test(await tiles()), 'every set is named, and their parts are pooled: ' + await text('#list-sets'));
+  await page.reload(); check((await page.$$('#list-sets li')).length === 5, 'kept after a reload');
+  const many = await page.evaluate(() => location.hash);
+  await page.click('#tabs a[href="#lists"]'); await page.waitForSelector('.card'); check(/5 sets/.test(await text('.card:has-text("Many sets")')), 'the card says how many sets');
+  await page.screenshot({ path: out + '/67-cards.png' });
+  await page.evaluate(m => { location.hash = m; }, many); await page.click('#l-delete'); await page.click('#cf-ok');
+  check(await page.evaluate(m => !Store.data.listSets.some(s => '#list-' + s.listID === m), many), 'they go with the list');
+  // A list from before sets were remembered, and a set added to it
+  const old = await page.evaluate(() => {
+    const d = { lists: [{ id: 'old', name: 'Old', setNumber: '500-1', imageURL: 'data:,' }], wants: [] }; Store.importJSON(JSON.stringify(Object.assign({ holdings: [] }, d)));
+    const show = () => Store.listSets('old').map(s => s.setNumber + 'x' + s.copies).join(), a = show();
+    Store.addWants('old', [], { setNumber: '501-1', name: 'B' }); const b = show();
+    Store.addWants('old', [], { setNumber: '500-1', name: 'A' }); return [a, b, show(), Store.data.listSets.length].join(' ');
+  });
+  check(old === '500-1x1 500-1x1,501-1x1 500-1x2,501-1x1 2', 'an older list keeps its first set: ' + old);
 
   // No piece is ever used twice, whatever the lists ask for
   const odd = await page.evaluate(() => {

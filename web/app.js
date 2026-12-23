@@ -1494,7 +1494,7 @@
       (full.length ? "<details" + (short.length ? "" : " open") + ' style="margin-top:20px"><summary>Pieces you have, and where they are (' + num(full.length) +
         (full.length === 1 ? " kind" : " kinds") + ')</summary><ul class="list" id="build-have" style="margin-top:8px">' + full.map(buildRow).join("") + "</ul></details>" : "");
     on($("#build-save"), "click", function () {
-      var list = Store.addList({ name: set.name, setNumber: set.setNumber, imageURL: set.imageURL, anyColor: build.anyColor, useSets: build.useSets }, build.lines);
+      var list = Store.addList({ name: set.name, setNumber: set.setNumber, imageURL: set.imageURL, anyColor: build.anyColor, useSets: build.useSets }, build.lines, set);
       location.hash = "list-" + list.id;
     });
     on($("#any-color"), "change", function (e) { build.anyColor = e.target.checked; drawBuild(); $("#any-color").focus(); });
@@ -1548,16 +1548,23 @@
       '<button class="primary" id="new-list">New list</button></div></div>' +
       '<p class="muted">Things you want to build, or just wish for. Each list shows which parts you have, where they are, and what you\'d need to buy. Nothing on a list counts as yours.</p>' +
       (lists.length ? '<div class="cards">' + lists.map(function (l) {
-        var t = Store.sumRows(listRows(l, items));
+        var t = Store.sumRows(listRows(l, items)), sets = Store.listSets(l.id);
         return '<button class="card" data-id="' + esc(l.id) + '">' +
-          (l.imageURL ? '<img loading="lazy" alt="" src="' + esc(l.imageURL) + '" onerror="this.style.visibility=\'hidden\'">' : '<div class="noimg">no picture</div>') +
-          '<div class="body"><strong>' + esc(l.name) + "</strong>" + (l.copies > 1 ? '<span class="copies">×' + l.copies + "</span>" : "") +
+          (collage(sets) || '<div class="noimg">no picture</div>') +
+          '<div class="body"><strong>' + esc(l.name) + "</strong>" + (sets.length > 1 ? '<span class="muted small">' + num(sets.length) + " sets</span>" : "") + (l.copies > 1 ? '<span class="copies">×' + l.copies + "</span>" : "") +
           (t.need ? '<span class="muted small">You have ' + num(t.need - t.buy) + " of " + countOf(t.need, "piece") + "</span>" + ownedBar(t) +
             '<span class="small">' + (t.buy ? countOf(t.buy, "piece") + " to buy" : "Nothing to buy") + "</span>" : '<span class="muted small">No parts yet</span>') +
           "</div></button>";
       }).join("") + "</div>" : '<div class="empty-state"><h2>No lists yet</h2><p>Start one from a set number, from parts you pick, or from a parts file.</p></div>');
     on($("#new-list"), "click", function () { addToList(null); });
     $all(".card").forEach(function (c) { on(c, "click", function () { location.hash = "list-" + c.dataset.id; }); });
+  }
+  // One picture for a list: its set's, or the first four sets' side by side. "" when none has one.
+  function collage(sets) {
+    var pics = sets.filter(function (s) { return s.imageURL; }).slice(0, 4);
+    return pics.length ? '<div class="collage n' + pics.length + '">' + pics.map(function (s) {
+      return '<img loading="lazy" alt="" src="' + esc(s.imageURL) + '" onerror="this.style.visibility=\'hidden\'">';
+    }).join("") + "</div>" : "";
   }
   function ownedBar(t) {
     return '<div class="bar-track"><div class="bar-fill" style="width:' + (t.need ? 100 * (t.need - t.buy) / t.need : 0) + '%"></div></div>';
@@ -1615,9 +1622,12 @@
     var also = elsewhere(list), hidden = Cloud.active ? also.filter(function (x) { return !projectName(x); }).length : 0;
     var busy = also.filter(function (x) { return peeks[x] && peeks[x].busy && !peeks[x].ready; });
     var failed = also.filter(function (x) { return peeks[x] && peeks[x].failed; });
+    var sets = Store.listSets(id), picture = collage(sets);
     var completes = list.useSets || items.some(function (i) { return i.kind === "set" && (!i.coll || also.indexOf(i.coll) >= 0); });
-    main.innerHTML = '<p><a href="#lists">← Build lists</a></p><div class="' + (list.imageURL ? "detail" : "") + '">' +
-      (list.imageURL ? '<img alt="" src="' + esc(list.imageURL) + '">' : "") + "<div><h1>" + esc(list.name) + "</h1>" +
+    main.innerHTML = '<p><a href="#lists">← Build lists</a></p><div class="' + (picture ? "detail" : "") + '">' + picture + "<div><h1>" + esc(list.name) + "</h1>" +
+      (sets.length > 1 ? '<ul class="list-sets" id="list-sets" aria-label="Sets in this list">' + sets.map(function (s) {
+        return "<li>" + img(s.imageURL, "thumb") + '<span><strong>' + esc(s.name) + (s.copies > 1 ? " ×" + s.copies : "") + '</strong><span class="muted small">' + esc(s.setNumber) + "</span></span></li>";
+      }).join("") + "</ul>" : "") +
       (list.notes ? '<p style="white-space:pre-wrap">' + esc(list.notes) + "</p>" : "") +
       (t.need ? '<p id="list-sum"><strong>' + (t.buy ? "You have " + (t.estimate ? "about " : "") + percent(t.need - t.buy, t.need) + " of the pieces." : t.estimate ? "You probably have every piece." : "You have every piece!") + "</strong>" +
         (t.unlocated ? " " + num(t.unlocated) + (t.unlocated === 1 ? " of them isn't" : " of them aren't") + " located yet." : "") + "</p>" : "") +
@@ -1736,11 +1746,11 @@
         $all("[name=nl-from]", root).forEach(function (r) {
           on(r, "change", function () { say(""); $all("[data-for]", root).forEach(function (x) { x.hidden = x.dataset.for !== from(); }); });
         });
-        var finish = function (fields, lines, note) {
+        var finish = function (fields, lines, note, set) {
           var target = id;
           closeDialog();
-          if (id) { if (!Store.addWants(id, lines)) { toast("This list was deleted meanwhile."); return; } }
-          else { target = Store.addList(fields, lines).id; location.hash = "list-" + target; }
+          if (id) { if (!Store.addWants(id, lines, set)) { toast("This list was deleted meanwhile."); return; } }
+          else { target = Store.addList(fields, lines, set).id; location.hash = "list-" + target; }
           if (note) toast(note);
           return target;
         };
@@ -1765,7 +1775,7 @@
               var lines = Rebrickable.consolidate(await Rebrickable.getSetParts(set.setNumber, key), false);
               if (mine !== run) return;
               if (!lines.length) throw new Error("Rebrickable lists no parts for " + set.name + ".");
-              finish({ name: name || set.name, setNumber: set.setNumber, imageURL: set.imageURL }, lines, countOf(totalQty(lines), "piece") + " added to the list.");
+              finish({ name: name || set.name, setNumber: set.setNumber, imageURL: set.imageURL }, lines, countOf(totalQty(lines), "piece") + " added to the list.", set);
             } else {
               var file = $("#nl-file", root).files[0];
               if (!file) throw new Error("Choose a file first.");
