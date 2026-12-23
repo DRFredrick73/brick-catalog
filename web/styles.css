@@ -58,6 +58,7 @@ input, select, textarea {
 }
 textarea { min-height: 80px; }
 input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; accent-color: var(--accent); }
+[hidden] { display: none !important; } /* also for labels and forms, which set their own display */
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
 label.check { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 16px; }

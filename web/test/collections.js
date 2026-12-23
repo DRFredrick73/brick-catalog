@@ -94,6 +94,27 @@ const attempt = (page, code) => page.evaluate(code => new Function('db', 'V', 'r
   check(await until(bro, '3001', 15), 'and changes made there arrive later');
   await saved(dan);
 
+  // ---- Build lists: shared, and looking in a second collection
+  const tiles = page => page.$$eval('#list-stats .value', v => v.map(x => x.textContent).join());
+  const want = (partNumber, quantity) => ({ partNumber, quantity, partName: 'Part ' + partNumber, colorID: -1, colorName: 'Unknown', colorRGB: '', imageURL: '' });
+  const listID = await dan.evaluate(lines => Store.addList({ name: 'Castle' }, lines).id, [want('3001', 20), want('9999', 7)]);
+  await bro.waitForFunction(() => Store.data.lists.length === 1 && Store.data.wants.length === 2);
+  for (const p of [dan, bro]) { await p.evaluate(id => { location.hash = 'list-' + id; }, listID); await p.waitForSelector('#list-stats'); }
+  check(await tiles(bro) === '27,15,0,12', 'a build list reaches the other person: ' + await tiles(bro));
+  await dan.check(`[data-coll="${mine}"]`); await dan.waitForFunction(() => /My house/.test(document.querySelector('#want-list').textContent));
+  check(await tiles(dan) === '27,20,0,7', 'it can look in a second collection too: ' + await tiles(dan));
+  check(await qty(dan, '9999') === 0 && await current(dan) === 'Shared collection', 'without opening it or copying from it');
+  await dan.screenshot({ path: out + '/collections-list.png' });
+  await bro.waitForFunction(() => /1 collection you aren't in/.test(document.querySelector('#main').textContent));
+  check(await tiles(bro) === '27,15,0,12' && !/My house/.test(await bro.textContent('#main')), "someone who isn't in it sees neither its pieces nor its name");
+  await Promise.all([dan, bro].map(p => p.evaluate(([id, line]) => { Store.addWants(id, [line]); }, [listID, want('3001', 2)])));
+  for (const p of [dan, bro]) await p.waitForFunction(() => Store.data.wants.find(w => w.partNumber === '3001').quantity === 24);
+  check(true, 'two people adding to a list at once both count');
+  await bro.evaluate(id => Store.deleteList(id), listID);
+  await dan.waitForFunction(() => !Store.data.lists.length && !Store.data.wants.length && /List not found/.test(document.querySelector('#main').textContent));
+  check(await qty(dan, '3001') === 15, 'deleting it leaves the parts alone');
+  await saved(dan); await saved(bro);
+
   // ---- Members
   await dan.selectOption('#project', { label: 'My house' }); await saved(dan); await settings(dan);
   await dan.click('#collections .row:has-text("My house") [data-edit]');

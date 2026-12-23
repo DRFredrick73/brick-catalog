@@ -10,8 +10,10 @@
 //       like any others. Holdings whose source is its tag are reserved for it.
 //   Need: one kind of part, in one color, that a set in pieces is made of, for one copy.
 //     lost: how many, over all copies, are gone for good.
+//   BuildList: something to build or wish for. Nothing on it counts as owned.
+//   Want: one kind of part, in one color, that a list needs, for one copy. No color (-1) means any will do.
 // Fields and records added after the Swift app (port them there): StorageLocation.purpose,
-// LegoSet.status, .locationID, .rank and .tag, and Need.
+// LegoSet.status, .locationID, .rank and .tag, Need, BuildList and Want.
 //
 // How sets in pieces are counted (tally): pieces logged in bins are matched with what the sets still
 // need, in the sets' order. What's left to find is "not located": owned, but nobody knows where. So for
@@ -28,7 +30,7 @@ var Store = (function () {
   var data = empty();
 
   function empty() {
-    return { version: 1, holdings: [], locations: [], sets: [], needs: [] };
+    return { version: 1, holdings: [], locations: [], sets: [], needs: [], lists: [], wants: [] };
   }
 
   function uid() {
@@ -127,6 +129,29 @@ var Store = (function () {
         lost: Math.max(0, parseInt(n.lost, 10) || 0),
         // Other parts the owner said are the same piece: their group keys, one per line.
         also: String(n.also || "")
+      });
+    });
+    var listIDs = {};
+    out.lists = (d.lists || []).map(function (l) {
+      var list = {
+        id: l.id || uid(), name: String(l.name || "Unnamed list"), notes: String(l.notes || ""),
+        setNumber: String(l.setNumber || ""), imageURL: String(l.imageURL || ""),
+        copies: Math.max(1, parseInt(l.copies, 10) || 1),
+        anyColor: !!l.anyColor, useSets: !!l.useSets,
+        // Other online collections it also looks in: their ids, one per line.
+        also: String(l.also || ""), addedAt: l.addedAt || now()
+      };
+      listIDs[list.id] = true;
+      return list;
+    });
+    (d.wants || []).forEach(function (w) {
+      if (!listIDs[w.listID]) return; // its list was deleted while someone else added to it
+      out.wants.push({
+        id: w.id || uid(), listID: w.listID,
+        partNumber: String(w.partNumber || "?"), partName: String(w.partName || "Part"),
+        colorID: Number.isFinite(w.colorID) ? w.colorID : -1, colorName: String(w.colorName || "Unknown"),
+        colorRGB: String(w.colorRGB || ""), imageURL: String(w.imageURL || ""),
+        quantity: Math.max(0, parseInt(w.quantity, 10) || 0)
       });
     });
     return out;
@@ -748,6 +773,164 @@ var Store = (function () {
     return out;
   }
 
+  // ---- Build lists ----
+  function listByID(id) { return data.lists.find(function (l) { return l.id === id; }) || null; }
+  function wantsOf(id) { return data.wants.filter(function (w) { return w.listID === id; }); }
+  // Adds parts to a list, onto the ones already there. A new list and its parts are one save.
+  function putWants(list, lines) {
+    var byKey = {};
+    wantsOf(list.id).forEach(function (w) { byKey[groupKey(w)] = w; });
+    lines.forEach(function (line) {
+      if (!(line.quantity > 0)) return;
+      var k = groupKey(line);
+      if (byKey[k]) { byKey[k].quantity += line.quantity; return; }
+      // Not a random id, like Needs: two people adding the same part make one record.
+      data.wants.push(byKey[k] = Object.assign({ id: list.id + "_" + k.replace(/[^a-z0-9]+/g, "_"), listID: list.id, quantity: line.quantity }, partFields(line)));
+    });
+  }
+  function addList(fields, lines) {
+    var list = normalize({ lists: [Object.assign({}, fields, { id: uid(), addedAt: now() })] }).lists[0];
+    data.lists.push(list);
+    putWants(list, lines || []);
+    save();
+    return list;
+  }
+  function addWants(id, lines) {
+    var list = listByID(id);
+    if (!list) return false;
+    putWants(list, lines);
+    save();
+    return true;
+  }
+  function updateList(id, fields) {
+    var list = listByID(id);
+    if (list) { Object.assign(list, fields); save(); }
+  }
+  function deleteList(id) {
+    data.lists = data.lists.filter(function (l) { return l.id !== id; });
+    data.wants = data.wants.filter(function (w) { return w.listID !== id; });
+    save();
+  }
+  // How many of a part a list needs, for one copy. 0 takes it off.
+  function setWant(id, key, quantity) {
+    var w = wantsOf(id).find(function (x) { return groupKey(x) === key; });
+    if (!w) return;
+    if (quantity > 0) w.quantity = quantity; else data.wants = data.wants.filter(function (x) { return x !== w; });
+    save();
+  }
+
+  // Everything a collection has, with each entry's place worked out, so that several can be searched
+  // together. d: another collection's data, or left out for the open one. coll: its id, "" for the open one.
+  // An item: the part's fields, { key, coll, quantity, estimate, kind: "bin" | "unlocated" | "set", place }.
+  function stock(d, coll) {
+    var kept = data, keptCount = counted;
+    if (d) { data = d; counted = null; }
+    try {
+      return entries().filter(function (h) { return h.quantity; }).map(function (h) {
+        var p = placeOf(h), l = location(p.locationID);
+        return Object.assign(partFields(h), { key: groupKey(h), coll: coll || "", quantity: h.quantity, estimate: h.isEstimate,
+          kind: p.unlocated ? "unlocated" : p.set ? "set" : "bin",
+          place: p.unlocated ? "Not located" : p.set ? "In set " + p.set.setNumber : l ? l.name : "No bin yet" });
+      });
+    } finally { data = kept; counted = keptCount; }
+  }
+
+  // A list's parts as lines for matchStock.
+  function listLines(list) {
+    var colls = { "": true };
+    list.also.split("\n").forEach(function (id) { if (id) colls[id] = true; });
+    return wantsOf(list.id).map(function (w) {
+      return Object.assign(partFields(w), { key: groupKey(w), list: list, each: w.quantity, need: w.quantity * list.copies,
+        anyColor: list.anyColor || w.colorID === -1, useSets: list.useSets, colls: colls });
+    });
+  }
+  // Matches lines with stock, using no piece twice. Pieces in bins first, then ones not located, then
+  // (only with useSets) ones inside complete sets. Returns a row for each line: { line, from: [{ item, quantity }],
+  //   bin, unlocated, set, buy: how many come from each, and how many are left to buy,
+  //   inSets: pieces to buy that a complete set does have, others: [{ item, quantity }], spare pieces that
+  //   are close (another color, or another version of the mold), estimate }.
+  function matchStock(lines, items) {
+    var KINDS = ["bin", "unlocated", "set"], byPart = {}, byFamily = {};
+    var pool = items.map(function (i) { return { item: i, left: i.quantity }; });
+    pool.sort(function (a, b) {
+      return KINDS.indexOf(a.item.kind) - KINDS.indexOf(b.item.kind) || (a.item.coll ? 1 : 0) - (b.item.coll ? 1 : 0) || b.item.quantity - a.item.quantity;
+    });
+    var under = function (map, k, x) { (map[k] || (map[k] = [])).push(x); };
+    pool.forEach(function (x) {
+      under(byPart, x.item.partNumber.trim().toLowerCase(), x);
+      under(byFamily, family(x.item.partNumber), x);
+    });
+    var usable = function (line, x) { return x.left > 0 && line.colls[x.item.coll] && (x.item.kind !== "set" || line.useSets); };
+    var rows = lines.map(function (line) {
+      return { line: line, from: [], bin: 0, unlocated: 0, set: 0, buy: line.need, inSets: 0, others: [], estimate: false };
+    });
+    var take = function (row, exact) {
+      (byPart[row.line.partNumber.trim().toLowerCase()] || []).forEach(function (x) {
+        if (!row.buy || !usable(row.line, x) || (exact && x.item.key !== row.line.key)) return;
+        var n = Math.min(x.left, row.buy);
+        x.left -= n; row.buy -= n; row[x.item.kind] += n;
+        row.from.push({ item: x.item, quantity: n });
+        row.estimate = row.estimate || x.item.estimate;
+      });
+    };
+    // The right color first, for every line, before another line may borrow it.
+    rows.forEach(function (r) { take(r, true); });
+    rows.forEach(function (r) { if (r.line.anyColor) take(r, false); });
+    rows.forEach(function (r) {
+      if (!r.buy) return;
+      var number = r.line.partNumber.trim().toLowerCase();
+      (byFamily[family(number)] || []).forEach(function (x) {
+        if (!x.left || !r.line.colls[x.item.coll]) return;
+        var same = x.item.partNumber.trim().toLowerCase() === number;
+        if (same && (r.line.anyColor || x.item.key === r.line.key)) {
+          if (x.item.kind === "set") r.inSets = Math.min(r.buy, r.inSets + x.left);
+        } else if (usable(r.line, x) && (same || x.item.colorID === r.line.colorID)) {
+          var had = r.others.find(function (o) { return o.item.key === x.item.key; });
+          if (had) had.quantity += x.left; else r.others.push({ item: x.item, quantity: x.left });
+        }
+      });
+    });
+    return rows;
+  }
+  function sumRows(rows) {
+    var t = { need: 0, bin: 0, unlocated: 0, set: 0, buy: 0, inSets: 0, estimate: false };
+    rows.forEach(function (r) {
+      t.need += r.line.need;
+      ["bin", "unlocated", "set", "buy", "inSets"].forEach(function (k) { t[k] += r[k]; });
+      t.estimate = t.estimate || r.estimate;
+    });
+    return t;
+  }
+  // Lists don't hold pieces back, so two can count on the same ones. For one list: { <line key>: [names of
+  // the other lists] }, where together they use more of a part than there is.
+  function sharedParts(id, items) {
+    var uses = {}, out = {}, have = {}, mine = [];
+    data.lists.forEach(function (list) {
+      matchStock(listLines(list), items).forEach(function (r) {
+        r.from.forEach(function (f) {
+          var k = f.item.coll + "|" + f.item.key, u = uses[k] || (uses[k] = { total: 0, sets: false, lists: {} });
+          u.total += f.quantity;
+          u.sets = u.sets || list.useSets;
+          u.lists[list.id] = list.name;
+          if (list.id === id) mine.push({ key: r.line.key, use: k });
+        });
+      });
+    });
+    items.forEach(function (i) {
+      var k = i.coll + "|" + i.key;
+      if (uses[k] && (i.kind !== "set" || uses[k].sets)) have[k] = (have[k] || 0) + i.quantity;
+    });
+    mine.forEach(function (m) {
+      var u = uses[m.use];
+      if (u.total <= have[m.use]) return;
+      Object.keys(u.lists).forEach(function (other) {
+        var names = out[m.key] || (out[m.key] = []);
+        if (other !== id && names.indexOf(u.lists[other]) < 0) names.push(u.lists[other]);
+      });
+    });
+    return out;
+  }
+
   // ---- Backup ----
   function exportJSON() {
     return JSON.stringify(Object.assign({ app: "Brick Catalog", exportedAt: now() }, data), null, 1);
@@ -796,6 +979,8 @@ var Store = (function () {
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
     importSet: importSet, deleteSet: deleteSet, partOutSet: partOutSet, rebuildSet: rebuildSet, updateSet: updateSet,
     checkBuild: checkBuild,
+    list: listByID, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
+    stock: stock, listLines: listLines, matchStock: matchStock, sumRows: sumRows, sharedParts: sharedParts,
     normalize: normalize, useShared: useShared, leaveShared: leaveShared, setShared: setShared,
     replaceAll: replaceAll, localCopy: localCopy, setAsideLocal: setAsideLocal, asideCopy: asideCopy,
     exportJSON: exportJSON, importJSON: importJSON,

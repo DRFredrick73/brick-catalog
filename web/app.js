@@ -1,5 +1,5 @@
 // Brick Catalog web app: screens and interaction.
-// Views: #parts, #sets, #set-<id>, #build, #locations, #settings.
+// Views: #parts, #sets, #set-<id>, #lists, #list-<id>, #list-all, #build, #locations, #settings.
 {
   var main = document.getElementById("main");
   var dialog = document.getElementById("dialog");
@@ -60,7 +60,7 @@
   // ---------- routing ----------
   function route() {
     var hash = location.hash.replace(/^#/, "") || "parts";
-    var view = hash.indexOf("set-") === 0 ? "sets" : hash;
+    var view = hash.indexOf("set-") === 0 ? "sets" : hash.indexOf("list-") === 0 ? "lists" : hash;
     $all("#tabs a").forEach(function (a) {
       if (a.dataset.view === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
@@ -68,8 +68,11 @@
     drawAccount();
     if (Cloud.blocking) return renderCloudScreen();
     if (hash.indexOf("set-") === 0) return renderSetDetail(hash.slice(4));
+    if (hash === "list-all") return renderToBuy();
+    if (hash.indexOf("list-") === 0) return renderList(hash.slice(5));
     switch (hash) {
       case "sets": return renderSets();
+      case "lists": return renderLists();
       case "build": return renderBuild();
       case "locations": return renderLocations();
       case "settings": return renderSettings();
@@ -1485,12 +1488,430 @@
         "> Also use pieces from my complete sets</label>" : "") +
       (owned && owned.status === "complete" ? '<p class="small" style="margin:0">You already have this set complete. ' +
         (build.useSets ? "Its own pieces are counted here." : "This checks whether your other pieces could build another one.") + "</p>" : "") +
+      '<div><button id="build-save">Save as a build list</button></div>' +
       "</div></div>" +
       (short.length ? '<h2 style="margin-top:24px">Missing</h2><ul class="list" id="build-missing">' + short.map(buildRow).join("") + "</ul>" : "") +
       (full.length ? "<details" + (short.length ? "" : " open") + ' style="margin-top:20px"><summary>Pieces you have, and where they are (' + num(full.length) +
         (full.length === 1 ? " kind" : " kinds") + ')</summary><ul class="list" id="build-have" style="margin-top:8px">' + full.map(buildRow).join("") + "</ul></details>" : "");
+    on($("#build-save"), "click", function () {
+      var list = Store.addList({ name: set.name, setNumber: set.setNumber, imageURL: set.imageURL, anyColor: build.anyColor, useSets: build.useSets }, build.lines);
+      location.hash = "list-" + list.id;
+    });
     on($("#any-color"), "change", function (e) { build.anyColor = e.target.checked; drawBuild(); $("#any-color").focus(); });
     on($("#use-sets"), "change", function (e) { build.useSets = e.target.checked; drawBuild(); $("#use-sets").focus(); });
+  }
+
+  // ---------- Build lists ----------
+  // Something to build, or wish for: which of its parts are here, where, and which are left to buy.
+  var listState = { id: "", show: "", shown: PAGE };
+
+  // Other collections that lists look in, read once and kept for a while: { <id>: { items, at, busy, failed } }.
+  var peeks = {}, PEEK_AGE = 2 * 60000;
+  function elsewhere(list) {
+    return list.also.split("\n").filter(function (id) { return id && id !== Cloud.project; });
+  }
+  function projectName(id) {
+    var p = Cloud.projects.find(function (x) { return x.id === id; });
+    return p ? p.name : "";
+  }
+  // What the open collection has, and the others these lists look in. Those arrive later, and redraw.
+  function stockFor(lists) {
+    var items = Store.stock(), seen = {};
+    lists.forEach(function (list) {
+      elsewhere(list).forEach(function (id) {
+        if (seen[id] || !projectName(id)) return;
+        seen[id] = true;
+        var p = peeks[id] || (peeks[id] = { items: [], at: 0 });
+        if (!p.busy && Date.now() - p.at > PEEK_AGE) {
+          p.busy = true;
+          Cloud.peek(id).then(function (d) { p.items = Store.stock(d, id); p.failed = false; p.ready = true; }, function (e) {
+            console.warn("Couldn't look in another collection", e);
+            p.failed = true;
+          }).then(function () {
+            p.busy = false; p.at = Date.now();
+            if (peeks[id] === p && /^#list/.test(location.hash) && Cloud.active) redrawKeepingInput();
+          });
+        }
+        items = items.concat(p.items);
+      });
+    });
+    return items;
+  }
+  function listRows(list, items) { return Store.matchStock(Store.listLines(list), items || stockFor([list])); }
+  function countOf(n, one, many) { return num(n) + " " + (n === 1 ? one : many || one + "s"); }
+
+  function renderLists() {
+    var lists = Store.data.lists.slice().sort(function (a, b) { return a.addedAt < b.addedAt ? 1 : -1; });
+    var items = stockFor(lists);
+    main.innerHTML = '<div class="head-row"><h1>Build lists</h1><div class="bar" style="margin:0">' +
+      (lists.length > 1 ? '<a class="btn" id="lists-all" href="#list-all" style="text-decoration:none">Everything to buy</a>' : "") +
+      '<button class="primary" id="new-list">New list</button></div></div>' +
+      '<p class="muted">Things you want to build, or just wish for. Each list shows which parts you have, where they are, and what you\'d need to buy. Nothing on a list counts as yours.</p>' +
+      (lists.length ? '<div class="cards">' + lists.map(function (l) {
+        var t = Store.sumRows(listRows(l, items));
+        return '<button class="card" data-id="' + esc(l.id) + '">' +
+          (l.imageURL ? '<img loading="lazy" alt="" src="' + esc(l.imageURL) + '" onerror="this.style.visibility=\'hidden\'">' : '<div class="noimg">no picture</div>') +
+          '<div class="body"><strong>' + esc(l.name) + "</strong>" + (l.copies > 1 ? '<span class="copies">×' + l.copies + "</span>" : "") +
+          (t.need ? '<span class="muted small">You have ' + num(t.need - t.buy) + " of " + countOf(t.need, "piece") + "</span>" + ownedBar(t) +
+            '<span class="small">' + (t.buy ? countOf(t.buy, "piece") + " to buy" : "Nothing to buy") + "</span>" : '<span class="muted small">No parts yet</span>') +
+          "</div></button>";
+      }).join("") + "</div>" : '<div class="empty-state"><h2>No lists yet</h2><p>Start one from a set number, from parts you pick, or from a parts file.</p></div>');
+    on($("#new-list"), "click", function () { addToList(null); });
+    $all(".card").forEach(function (c) { on(c, "click", function () { location.hash = "list-" + c.dataset.id; }); });
+  }
+  function ownedBar(t) {
+    return '<div class="bar-track"><div class="bar-fill" style="width:' + (t.need ? 100 * (t.need - t.buy) / t.need : 0) + '%"></div></div>';
+  }
+
+  // Where a row's pieces are: "Bin A 8", with the collection's name when it isn't the open one.
+  function sourceTags(row) {
+    var by = {}, order = [];
+    row.from.forEach(function (f) {
+      var l = f.item.place + (f.item.coll ? " · " + projectName(f.item.coll) : ""), k = l + "|" + f.item.key;
+      if (!by[k]) { by[k] = { label: l, item: f.item, n: 0 }; order.push(k); }
+      by[k].n += f.quantity;
+    });
+    return order.map(function (k) {
+      var b = by[k], other = b.item.key !== row.line.key;
+      return '<span class="tag' + (b.item.kind === "unlocated" ? " hint" : "") + '">' + esc(b.label) + " <b>" + num(b.n) + "</b>" +
+        (other ? " " + swatch(b.item.colorRGB) + esc(colorLabel(b.item)) : "") + "</span>";
+    }).join("");
+  }
+  function colorLabel(x) { return x.colorID === -1 && x.colorName === "Unknown" ? "color not written down" : x.colorName; }
+  function wantColor(l) { return l.colorID === -1 ? "Any color" : l.colorName; }
+  function wantRow(r, clash) {
+    var l = r.line, close = r.others.slice(0, 3).map(function (o) {
+      return num(o.quantity) + " " + swatch(o.item.colorRGB) + esc(colorLabel(o.item)) + (o.item.partNumber.toLowerCase() === l.partNumber.toLowerCase() ? "" : " (" + esc(o.item.partNumber) + ")");
+    }).join(", ");
+    return '<li class="row" tabindex="0" data-id="' + esc(l.key) + '">' + img(l.imageURL, "thumb") +
+      '<div><div class="name">' + esc(l.partName) + '</div><div class="meta"><span>' + swatch(l.colorRGB) + esc(l.partNumber) + " · " + esc(wantColor(l)) + "</span>" +
+      sourceTags(r) + (r.inSets ? "<span>" + num(r.inSets) + " more inside complete sets</span>" : "") +
+      (close ? "<span>Similar: " + close + "</span>" : "") +
+      (clash ? '<span class="tag hint">Also counted for ' + esc(clash.join(", ")) + "</span>" : "") + "</div></div>" +
+      '<div class="qty">' + (r.buy ? num(r.buy) + ' <span class="muted small" style="font-weight:400">to buy</span>' : "✓") +
+      '<div class="muted small" style="font-weight:400">' + (r.estimate ? "about " : "") + num(l.need - r.buy) + " of " + num(l.need) + "</div></div></li>";
+  }
+  var LIST_VIEWS = {
+    "": function () { return true; }, bin: function (r) { return r.bin; }, unlocated: function (r) { return r.unlocated; },
+    set: function (r) { return r.set || r.inSets; }, buy: function (r) { return r.buy; }
+  };
+  function byColorName(a, b) { return wantColor(a.line).localeCompare(wantColor(b.line)) || a.line.partName.localeCompare(b.line.partName); }
+
+  function renderList(id) {
+    var list = Store.list(id);
+    if (!list) { main.innerHTML = '<div class="empty-state"><h1>List not found</h1><p><a href="#lists">Back to build lists</a></p></div>'; return; }
+    if (listState.id !== id) listState = { id: id, show: "", shown: PAGE };
+    // Every list's collections: another list may count on the same pieces.
+    var items = stockFor(Store.data.lists), rows = listRows(list, items).sort(byColorName), t = Store.sumRows(rows);
+    var clashes = Store.sharedParts(id, items), clashing = rows.filter(function (r) { return clashes[r.line.key]; }).length;
+    if (listState.show && !rows.some(LIST_VIEWS[listState.show])) listState.show = "";
+    var view = rows.filter(LIST_VIEWS[listState.show]);
+    var tile = function (show, label, n, sub, cls) {
+      var pressed = listState.show === show && show;
+      return '<button class="stat ' + (cls || "") + '" data-show="' + (pressed ? "" : show) + '" aria-pressed="' + !!pressed + '"><div class="label">' + label +
+        '</div><div class="value">' + num(n) + '</div><div class="small muted">' + sub + "</div></button>";
+    };
+    var others = Cloud.active ? Cloud.projects.filter(function (p) { return p.id !== Cloud.project; }) : [];
+    var also = elsewhere(list), hidden = Cloud.active ? also.filter(function (x) { return !projectName(x); }).length : 0;
+    var busy = also.filter(function (x) { return peeks[x] && peeks[x].busy && !peeks[x].ready; });
+    var failed = also.filter(function (x) { return peeks[x] && peeks[x].failed; });
+    var completes = list.useSets || items.some(function (i) { return i.kind === "set" && (!i.coll || also.indexOf(i.coll) >= 0); });
+    main.innerHTML = '<p><a href="#lists">← Build lists</a></p><div class="' + (list.imageURL ? "detail" : "") + '">' +
+      (list.imageURL ? '<img alt="" src="' + esc(list.imageURL) + '">' : "") + "<div><h1>" + esc(list.name) + "</h1>" +
+      (list.notes ? '<p style="white-space:pre-wrap">' + esc(list.notes) + "</p>" : "") +
+      (t.need ? '<p id="list-sum"><strong>' + (t.buy ? "You have " + (t.estimate ? "about " : "") + percent(t.need - t.buy, t.need) + " of the pieces." : t.estimate ? "You probably have every piece." : "You have every piece!") + "</strong>" +
+        (t.unlocated ? " " + num(t.unlocated) + (t.unlocated === 1 ? " of them isn't" : " of them aren't") + " located yet." : "") + "</p>" : "") +
+      '<div class="bar" style="align-items:center"><span class="stepper"><span class="muted">Building</span><button id="less" aria-label="One fewer"' + (list.copies <= 1 ? " disabled" : "") +
+      ">−</button><strong>" + list.copies + '</strong><button id="more" aria-label="One more">+</button></span></div>' +
+      '<div style="display:grid;gap:8px;margin-bottom:16px"><label class="check"><input type="checkbox" id="l-any"' + (list.anyColor ? " checked" : "") + "> Any color will do</label>" +
+      (completes ? '<label class="check"><input type="checkbox" id="l-sets"' + (list.useSets ? " checked" : "") + "> Use pieces from complete sets too</label>" : "") +
+      others.map(function (p) {
+        return '<label class="check"><input type="checkbox" id="l-in-' + esc(p.id) + '" data-coll="' + esc(p.id) + '"' + (also.indexOf(p.id) >= 0 ? " checked" : "") + "> Also look in “" + esc(p.name) + "”</label>";
+      }).join("") + "</div>" +
+      (busy.length ? '<p class="muted small" id="list-busy">Looking in ' + esc(busy.map(projectName).join(", ")) + "…</p>" : "") +
+      (failed.length ? '<p class="error small">Couldn\'t look in ' + esc(failed.map(projectName).join(", ")) + " just now, so the numbers may be low or out of date.</p>" : "") +
+      (hidden ? '<p class="muted small">This list also looks in ' + countOf(hidden, "collection") + " you aren't in, so other people may see more pieces here.</p>" : "") +
+      '<div class="bar"><button class="primary" id="l-add">Add parts</button>' + (t.buy ? '<button id="l-file">Download what to buy</button>' : "") +
+      '<button id="l-edit">Edit</button><button class="danger" id="l-delete">Delete list…</button></div></div></div>' +
+      (rows.length ? '<div class="stats" id="list-stats">' +
+        tile("", "Needed", t.need, countOf(rows.length, "kind")) + tile("bin", "In bins", t.bin, "ready to gather") +
+        tile("unlocated", "Not located", t.unlocated, "yours, still to find") +
+        (completes ? tile("set", "In complete sets", list.useSets ? t.set : t.inSets, list.useSets ? "you'd take these out" : "there, but not used") : "") +
+        tile("buy", "To buy", t.buy, countOf(rows.filter(function (r) { return r.buy; }).length, "kind"), "orange") + "</div>" +
+        (clashing ? '<p class="status-box" id="list-clash">Another list is counting on some of the same pieces, for ' + countOf(clashing, "part") + ". There aren't enough for both. “Everything to buy” on the lists page counts each piece once.</p>" : "") +
+        '<ul class="list" id="want-list">' + view.slice(0, listState.shown).map(function (r) { return wantRow(r, clashes[r.line.key]); }).join("") + "</ul>" +
+        (view.length > listState.shown ? '<button class="more" id="l-more">Show more</button>' : "")
+        : '<div class="empty-state"><h2>No parts yet</h2><p>Add the parts you want, one by one, from a set, or from a file.</p></div>');
+    on($("#less"), "click", function () { Store.updateList(id, { copies: Math.max(1, list.copies - 1) }); });
+    on($("#more"), "click", function () { Store.updateList(id, { copies: Math.min(99, list.copies + 1) }); });
+    on($("#l-any"), "change", function (e) { Store.updateList(id, { anyColor: e.target.checked }); });
+    on($("#l-sets"), "change", function (e) { Store.updateList(id, { useSets: e.target.checked }); });
+    $all("[data-coll]").forEach(function (box) {
+      on(box, "change", function () {
+        var now = Store.list(id).also.split("\n").filter(function (x) { return x && x !== box.dataset.coll; });
+        if (box.checked) now.push(box.dataset.coll);
+        Store.updateList(id, { also: now.join("\n") });
+      });
+    });
+    on($("#l-add"), "click", function () { addToList(id); });
+    on($("#l-file"), "click", function () { downloadToBuy(list.name, rows); });
+    on($("#l-edit"), "click", function () { editList(id); });
+    on($("#l-delete"), "click", function () {
+      confirmDialog("Delete " + list.name + "?", "Only the list goes. Your pieces stay as they are.", "Delete list", function () { location.hash = "lists"; Store.deleteList(id); });
+    });
+    $all("#list-stats [data-show]").forEach(function (b) {
+      on(b, "click", function () { 
+        var at = $all("#list-stats [data-show]").indexOf(b), y = window.scrollY;
+        listState.show = b.dataset.show; listState.shown = PAGE;
+        renderList(id);
+        window.scrollTo(0, y);
+        $all("#list-stats [data-show]")[at].focus({ preventScroll: true });
+      });
+    });
+    on($("#l-more"), "click", function () { listState.shown += PAGE; var y = window.scrollY; renderList(id); window.scrollTo(0, y); });
+    if ($("#want-list")) bindRows($("#want-list"), function (key) { openWant(id, key); });
+  }
+
+  // What to buy for every list together, using each owned piece only once.
+  function renderToBuy() {
+    var lists = Store.data.lists.slice().sort(function (a, b) { return a.addedAt < b.addedAt ? -1 : 1; }), lines = [];
+    lists.forEach(function (l) { lines = lines.concat(Store.listLines(l)); });
+    var byKey = {}, rows = [];
+    Store.matchStock(lines, stockFor(lists)).forEach(function (r) {
+      if (!r.buy) return;
+      var g = byKey[r.line.key];
+      if (!g) rows.push(g = byKey[r.line.key] = { line: r.line, buy: 0, lists: [] });
+      g.buy += r.buy;
+      g.lists.push({ list: r.line.list, n: r.buy });
+    });
+    rows.sort(byColorName);
+    var total = rows.reduce(function (n, r) { return n + r.buy; }, 0);
+    main.innerHTML = '<p><a href="#lists">← Build lists</a></p><h1>Everything to buy</h1>' +
+      (rows.length ? '<p id="buy-sum"><strong>' + countOf(total, "piece") + "</strong> of " + countOf(rows.length, "kind") + ", to build all of your lists at the same time.</p>" +
+        '<div class="bar"><button id="l-file">Download what to buy</button></div><ul class="list" id="buy-list">' + rows.map(function (r) {
+          return '<li class="row" style="cursor:default">' + img(r.line.imageURL, "thumb") + '<div><div class="name">' + esc(r.line.partName) + '</div><div class="meta"><span>' +
+            swatch(r.line.colorRGB) + esc(r.line.partNumber) + " · " + esc(wantColor(r.line)) + "</span>" + r.lists.map(function (x) {
+              return '<a class="tag" href="#list-' + esc(x.list.id) + '">' + esc(x.list.name) + " <b>" + num(x.n) + "</b></a>";
+            }).join("") + '</div></div><div class="qty">' + num(r.buy) + "</div></li>";
+        }).join("") + "</ul>" : '<p class="muted">Nothing: your pieces cover every list.</p>');
+    on($("#l-file"), "click", function () { downloadToBuy("All lists", rows); });
+  }
+  function downloadToBuy(name, rows) {
+    var lines = rows.filter(function (r) { return r.buy; }).map(function (r) { return { partNumber: r.line.partNumber, colorID: r.line.colorID, quantity: r.buy }; });
+    downloadFile(name.replace(/[\\/:*?"<>|]+/g, " ").trim() + " - to buy.csv", Rebrickable.writePartsFile(lines), "text/csv");
+  }
+
+  function editList(id) {
+    var list = Store.list(id);
+    openDialog('<h2>Edit list</h2><form id="le-form" style="display:grid;gap:14px"><label>Name<input id="le-name" maxlength="120" value="' + esc(list.name) + '"></label>' +
+      '<label>Notes<textarea id="le-notes" placeholder="Who it\'s for, a link to the instructions, a price…">' + esc(list.notes) + "</textarea></label>" +
+      '<div class="actions"><button type="button" id="le-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>', function (root) {
+      on($("#le-cancel", root), "click", closeDialog);
+      on($("#le-form", root), "submit", function (e) {
+        e.preventDefault();
+        var fields = { notes: $("#le-notes", root).value.trim() }, name = $("#le-name", root).value.trim();
+        if (name) fields.name = name;
+        closeDialog();
+        Store.updateList(id, fields);
+      });
+    });
+  }
+
+  // Starts a list (id null) or adds to one: a set's parts, a parts file, or parts picked one by one.
+  function addToList(id) {
+    var list = id ? Store.list(id) : null, run = 0;
+    openDialog("<h2>" + (list ? "Add to " + esc(list.name) : "New list") + '</h2><form id="nl-form" style="display:grid;gap:14px">' +
+      (list ? "" : '<label>Name<input id="nl-name" maxlength="120" autocomplete="off" placeholder="like “Mindstorms robot” (a set\'s own name if left empty)"></label>') +
+      '<fieldset class="choice"><legend>Parts from</legend>' +
+      '<label class="check"><input type="radio" name="nl-from" value="set" checked> A set, by its number</label>' +
+      '<label class="indent" data-for="set">Set number<input id="nl-number" autocomplete="off" placeholder="for example 31313"></label>' +
+      '<label class="check"><input type="radio" name="nl-from" value="parts"> Parts I pick myself</label>' +
+      '<label class="check"><input type="radio" name="nl-from" value="file"> A parts file (CSV)</label>' +
+      '<label class="indent" data-for="file" hidden>File, like Rebrickable\'s parts list export<input id="nl-file" type="file" accept=".csv,.txt,text/csv,text/plain"></label></fieldset>' +
+      '<p id="nl-status" role="status" style="margin:0" hidden></p>' +
+      '<div class="actions"><button type="button" id="nl-cancel">Cancel</button><button class="primary" type="submit" id="nl-ok">' + (list ? "Add" : "Create list") + "</button></div></form>",
+      function (root) {
+        var from = function () { return $("[name=nl-from]:checked", root).value; };
+        var say = function (text, isError) { var s = $("#nl-status", root); s.hidden = !text; s.textContent = text; s.className = isError ? "error" : "muted"; };
+        $all("[name=nl-from]", root).forEach(function (r) {
+          on(r, "change", function () { say(""); $all("[data-for]", root).forEach(function (x) { x.hidden = x.dataset.for !== from(); }); });
+        });
+        var finish = function (fields, lines, note) {
+          var target = id;
+          closeDialog();
+          if (id) { if (!Store.addWants(id, lines)) { toast("This list was deleted meanwhile."); return; } }
+          else { target = Store.addList(fields, lines).id; location.hash = "list-" + target; }
+          if (note) toast(note);
+          return target;
+        };
+        on($("#nl-cancel", root), "click", closeDialog);
+        dialog.addEventListener("close", function () { run++; }, { once: true }); // a late answer must not add anything
+        on($("#nl-form", root), "submit", async function (e) {
+          e.preventDefault();
+          var mine = ++run, kind = from(), name = list ? "" : $("#nl-name", root).value.trim(), key = Store.getSetting("apiKey", "");
+          if (kind === "parts") {
+            if (!list && !name) { say("Give the list a name.", true); $("#nl-name", root).focus(); return; }
+            var target = id || finish({ name: name }, []);
+            addWant(target);
+            return;
+          }
+          $("#nl-ok", root).disabled = true;
+          try {
+            if (kind === "set") {
+              var number = Rebrickable.normalizeSetNumber($("#nl-number", root).value);
+              if (!number) throw new Error("Type a set number, like 31313 or 10497-1.");
+              say("Asking Rebrickable…");
+              var set = await Rebrickable.getSet(number, key);
+              var lines = Rebrickable.consolidate(await Rebrickable.getSetParts(set.setNumber, key), false);
+              if (mine !== run) return;
+              if (!lines.length) throw new Error("Rebrickable lists no parts for " + set.name + ".");
+              finish({ name: name || set.name, setNumber: set.setNumber, imageURL: set.imageURL }, lines, countOf(totalQty(lines), "piece") + " added to the list.");
+            } else {
+              var file = $("#nl-file", root).files[0];
+              if (!file) throw new Error("Choose a file first.");
+              say("Reading the file…");
+              var colors = await loadColors();
+              if (!colors.length) throw new Error("Add your Rebrickable API key in Settings first. It's needed to look up the colors and part names.");
+              var found = Rebrickable.parsePartsFile(await file.text(), colors);
+              if (!found.lines.length && !found.bad.length) throw new Error("There are no parts in this file.");
+              var unknown = await nameParts(found.lines, key);
+              if (mine !== run) return;
+              reviewFile(found, unknown, function () { finish({ name: name || file.name.replace(/\.[a-z]+$/i, "") }, found.lines, countOf(totalQty(found.lines), "piece") + " added to the list."); });
+            }
+          } catch (err) {
+            if (mine !== run) return;
+            say(err.message, true);
+            $("#nl-ok", root).disabled = false;
+          }
+        });
+      });
+  }
+  // Fills in names and pictures. Returns the part numbers Rebrickable doesn't know.
+  async function nameParts(lines, key) {
+    var known = {}, ask = {};
+    Store.stock().concat(Store.data.wants).forEach(function (h) {
+      var n = h.partNumber.toLowerCase();
+      if (!known[n]) known[n] = { partNumber: h.partNumber, name: h.partName, imageURL: "" };
+    });
+    lines.forEach(function (l) { ask[l.partNumber.toLowerCase()] = l.partNumber; });
+    // Asked for all of them, because the pictures of owned parts are of one color.
+    var got = await Rebrickable.getParts(Object.keys(ask).map(function (n) { return ask[n]; }), key), unknown = {};
+    lines.forEach(function (l) {
+      var n = l.partNumber.toLowerCase(), p = got[n] || known[n];
+      if (!p) { unknown[l.partNumber] = true; return; }
+      l.partNumber = p.partNumber; l.partName = p.name; l.imageURL = p.imageURL;
+    });
+    return Object.keys(unknown);
+  }
+  function reviewFile(found, unknown, add) {
+    var n = totalQty(found.lines);
+    openDialog("<h2>Check the file</h2><p style=\"margin:0\" id=\"rf-sum\">" + countOf(n, "piece") + " of " + countOf(found.lines.length, "kind") + " can be added." +
+      (found.spares ? " " + countOf(found.spares, "spare piece") + " left out." : "") + "</p>" +
+      (unknown.length ? '<p style="margin:0">Rebrickable doesn\'t know ' + (unknown.length === 1 ? "this part number" : "these part numbers") + ", so check " + (unknown.length === 1 ? "it" : "them") + ": <strong>" + esc(unknown.slice(0, 20).join(", ")) + (unknown.length > 20 ? " and more" : "") + "</strong>. They'll be added as they are.</p>" : "") +
+      (found.bad.length ? '<div><strong>' + countOf(found.bad.length, "row") + " can't be added:</strong><ul id=\"rf-bad\" style=\"margin:6px 0 0;padding-left:20px;max-height:200px;overflow:auto\">" + found.bad.slice(0, 50).map(function (b) {
+        return "<li>Row " + b.row + " (" + esc(b.text) + "): " + esc(b.why) + "</li>";
+      }).join("") + (found.bad.length > 50 ? "<li>and " + (found.bad.length - 50) + " more</li>" : "") + "</ul></div>" : "") +
+      '<div class="actions"><button id="rf-cancel">Cancel</button>' + (n ? '<button class="primary" id="rf-ok">Add ' + countOf(n, "piece") + "</button>" : "") + "</div>", function (root) {
+      on($("#rf-cancel", root), "click", closeDialog);
+      on($("#rf-ok", root), "click", add);
+    });
+  }
+
+  // Picks one part after another for a list.
+  function addWant(id, said) {
+    var part = null, color = null, colors = [], run = 0;
+    if (!Store.list(id)) { closeDialog(); return; }
+    openDialog("<h2>Add parts to " + esc(Store.list(id).name) + "</h2>" + (said ? '<p class="added" role="status">✓ ' + esc(said) + "</p>" : "") +
+      '<div class="find"><label>Find a part<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="like plate 2 x 4, 3001, or 300121"></label>' +
+      '<p class="muted small" id="find-status" role="status"></p><ul id="find-results"></ul></div>' +
+      '<form id="w-form" style="display:grid;gap:14px" hidden><div class="part-head" id="w-part"></div>' +
+      '<div><strong>Color</strong><div class="color-grid" id="color-grid" role="group" aria-label="Colors"></div></div>' +
+      '<label>How many<input id="w-n" type="number" min="1" max="100000" inputmode="numeric" value="1"></label>' +
+      '<div class="actions"><button class="primary" type="submit">Add to list</button></div></form>' +
+      '<div class="actions"><button type="button" id="w-done">Done</button></div>', function (root) {
+      var picture = function () { return color && color.imageURL || part.imageURL; };
+      var drawPart = function () {
+        $("#w-part", root).innerHTML = img(picture(), "thumb big-thumb") + "<div><strong>" + esc(part.name) + '</strong><div class="muted">' + esc(part.partNumber) + " · " + (color ? swatch(color.rgb) + esc(color.name) : "Any color") + "</div></div>";
+        $all("#color-grid button", root).forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.color === (color ? String(color.id) : ""))); });
+      };
+      var drawColors = function (list) {
+        colors = sortForGrid(list.filter(function (c) { return c.id !== Rebrickable.ANY_COLOR && c.id >= 0; }));
+        $("#color-grid", root).innerHTML = '<button type="button" data-color=""><span class="chip-color none">✓</span><span>Any color</span></button>' + colors.map(function (c) {
+          var rgb = /^#?[0-9a-f]{6}$/i.test(c.rgb || "") ? "#" + c.rgb.replace("#", "") : "transparent";
+          return '<button type="button" data-color="' + c.id + '"><span class="chip-color' + (isTrans(c) ? " trans" : "") + '" style="--c:' + rgb + '"></span><span>' + esc(c.name) + "</span></button>";
+        }).join("");
+        drawPart();
+      };
+      bindPartSearch(root, async function (p) {
+        var mine = ++run;
+        part = p; color = p.color ? Object.assign({ imageURL: p.imageURL }, p.color) : null;
+        $("#w-form", root).hidden = false;
+        var all = await loadColors();
+        if (mine !== run) return;
+        if (color && !all.some(function (c) { return c.id === color.id; })) all.push(color);
+        drawColors(all);
+        $("#w-n", root).select();
+        var key = Store.getSetting("apiKey", "");
+        if (!key) return;
+        try {
+          var made = {};
+          (await Rebrickable.getPartColors(p.partNumber, key)).forEach(function (c) { made[c.colorID] = c; });
+          if (mine !== run || !Object.keys(made).length) return;
+          var some = all.filter(function (c) { return made[c.id] || (color && c.id === color.id); }).map(function (c) { return Object.assign({ imageURL: made[c.id] ? made[c.id].imageURL : "" }, c); });
+          if (color) color = some.find(function (c) { return c.id === color.id; }) || color;
+          drawColors(some);
+        } catch (e) { /* keep the full color list */ }
+      });
+      on($("#color-grid", root), "click", function (e) {
+        var b = e.target.closest("[data-color]");
+        if (!b) return;
+        color = colors.find(function (c) { return String(c.id) === b.dataset.color; }) || null;
+        drawPart();
+      });
+      on($("#w-done", root), "click", closeDialog);
+      on($("#w-form", root), "submit", function (e) {
+        e.preventDefault();
+        var n = Math.min(100000, parseInt($("#w-n", root).value, 10) || 0);
+        if (n < 1) { $("#w-n", root).focus(); return; }
+        var ok = Store.addWants(id, [{ partNumber: part.partNumber, partName: part.name, imageURL: picture(), quantity: n,
+          colorID: color ? color.id : -1, colorName: color ? color.name : "Unknown", colorRGB: color ? color.rgb : "" }]);
+        if (!ok) { closeDialog(); toast("This list was deleted meanwhile."); return; }
+        addWant(id, num(n) + " × " + part.name + ", " + (color ? color.name : "any color") + ".");
+      });
+    });
+  }
+
+  // One part of a list: where its pieces are, how many are needed, and logging ones that were bought.
+  function openWant(id, key) {
+    var list = Store.list(id), items = stockFor(Store.data.lists);
+    var r = list && listRows(list, items).find(function (x) { return x.line.key === key; });
+    if (!r) { closeDialog(); return; }
+    var l = r.line, clash = Store.sharedParts(id, items)[key];
+    var again = function () { openWant(id, key); };
+    var line = function (label, n) { return n ? "<li><span>" + label + "</span><strong>" + num(n) + "</strong></li>" : ""; };
+    openDialog('<div class="part-head">' + img(l.imageURL, "thumb big-thumb") + '<div><h2 style="margin:0">' + esc(l.partName) + '</h2><div class="muted">' + swatch(l.colorRGB) + esc(l.partNumber) + " · " + esc(wantColor(l)) +
+      '</div><div class="big">' + (r.buy ? num(r.buy) + " to buy" : "You have " + (l.need === 1 ? "it" : "all " + num(l.need))) + "</div></div></div>" +
+      '<ul class="plain-list" id="w-split">' + line("Needed", l.need) + line("In bins", r.bin) + line("Not located", r.unlocated) + line("Taken from complete sets", r.set) + line("To buy", r.buy) + "</ul>" +
+      (r.from.length ? '<div class="meta">' + sourceTags(r) + "</div>" : "") +
+      (r.inSets ? '<p class="muted small" style="margin:0">' + num(r.inSets) + " more " + (r.inSets === 1 ? "is" : "are") + " inside complete sets, and not used.</p>" : "") +
+      (clash ? '<p class="small" style="margin:0">“' + esc(clash.join("”, “")) + "” is counting on some of the same pieces, and there aren't enough for both.</p>" : "") +
+      '<form id="w-edit" class="bar" style="margin:0"><label class="grow">Needed' + (list.copies > 1 ? " for each one you build" : "") + '<input id="w-each" type="number" min="1" max="100000" inputmode="numeric" value="' + l.each + '"></label><button type="submit">Save</button></form>' +
+      '<div class="actions"><button class="danger" id="w-remove" style="margin-right:auto">Take off the list</button><button id="w-close">Close</button>' +
+      (r.buy ? '<button class="primary" id="w-got">I got some</button>' : "") + "</div>", function (root) {
+      on($("#w-close", root), "click", closeDialog);
+      on($("#w-remove", root), "click", function () { closeDialog(); Store.setWant(id, key, 0); toast("Taken off the list."); });
+      on($("#w-edit", root), "submit", function (e) {
+        e.preventDefault();
+        var n = Math.min(100000, parseInt($("#w-each", root).value, 10) || 0);
+        if (n < 1) return;
+        closeDialog();
+        Store.setWant(id, key, n);
+      });
+      on($("#w-got", root), "click", function () {
+        editHolding(null, { partNumber: l.partNumber, partName: l.partName, colorID: l.colorID, colorName: l.colorName, colorRGB: l.colorRGB, imageURL: l.imageURL }, again);
+      });
+      (r.buy ? $("#w-got", root) : $("#w-close", root)).focus();
+    });
   }
 
   // ---------- Locations ----------
@@ -1644,6 +2065,7 @@
     if (p.pieces) adds.push(plural(p.pieces, "piece", "pieces"));
     if (p.sets) adds.push(plural(p.sets, "set", "sets"));
     if (p.locations) adds.push(plural(p.locations, "location", "locations"));
+    if (p.lists) adds.push(plural(p.lists, "build list", "build lists"));
     main.innerHTML = '<h1>This browser has parts of its own</h1><section class="lookup">' +
       (Cloud.projects.length > 1 ? "<p>Choose what to do with them in <strong>" + esc(Cloud.current.name) + "</strong>. To put them in another collection, pick that one in the menu first.</p>" : "") +
       "<p>“" + esc(Cloud.current.name) + "” has " + plural(totalQty(Store.entries()), "piece", "pieces") + ", " + plural(d.sets.length, "set", "sets") + " and " +
@@ -1815,10 +2237,10 @@
     });
   }
 
-  function downloadFile(name, text) {
+  function downloadFile(name, text, type) {
     var a = document.createElement("a");
     a.download = name;
-    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    a.href = URL.createObjectURL(new Blob([text], { type: type || "application/json" }));
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
@@ -1908,7 +2330,9 @@
       // Another collection: its bins and sets are different ones.
       openID = Cloud.project;
       partsState = { q: "", locationID: "", source: "", shown: PAGE };
+      peeks = {};
       if (location.hash.indexOf("#set-") === 0) { location.hash = "#sets"; return; }
+      if (location.hash.indexOf("#list-") === 0) { location.hash = "#lists"; return; }
     }
     if (Cloud.blocking) closeDialog();
     // Sign-in problems are explained in Settings, so go there.

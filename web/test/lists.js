@@ -1,0 +1,167 @@
+// Test of build lists, with Rebrickable mocked.
+// Run: node web/test/lists.js [folder for screenshots]   (needs the playwright package)
+const { chromium } = require('playwright');
+const path = require('path'), fs = require('fs');
+const out = process.argv[2] || require('os').tmpdir();
+const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!ok) process.exitCode = 1; };
+const C = { Black: [0, '05131D'], Red: [4, 'C91A09'], Blue: [1, '0055BF'], 'Light Bluish Gray': [71, 'A0A5A9'] };
+const NAMES = { '3673': 'Pin', '3001': 'Brick 2 x 4', '3023': 'Plate 1 x 2', '3040a': 'Slope 45' };
+const part = (n, c, q, more) => Object.assign({ partNumber: n, partName: NAMES[n], colorID: C[c][0], colorName: c, colorRGB: C[c][1], quantity: q }, more);
+const h = (id, n, c, q, more) => part(n, c, q, Object.assign({ id, source: 'loose' }, more));
+// Black pins: 8 in Bin 1, 4 in Bin 4, 3 not located (a set in pieces needs 15), 2 inside a complete set. The plan's example.
+const DATA = { locations: [{ id: 'A', name: 'Bin 1' }, { id: 'B', name: 'Bin 4' }],
+  sets: [{ id: 'S', setNumber: '9-1', name: 'Boxed', status: 'complete' }, { id: 'P', setNumber: '5-1', name: 'Mixed', status: 'parted' }],
+  needs: [part('3673', 'Black', 15, { id: 'n1', setID: 'P' })],
+  holdings: [h('1', '3673', 'Black', 8, { locationID: 'A' }), h('2', '3673', 'Black', 4, { locationID: 'B' }), h('3', '3673', 'Black', 2, { source: '9-1' }),
+    h('4', '3001', 'Red', 5, { locationID: 'A' }), h('5', '3040a', 'Red', 2, { locationID: 'A' })] };
+const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img_url: '' }, color: { id: C[c][0], name: c, rgb: C[c][1] }, quantity: q, is_spare: !!spare });
+
+(async () => {
+  const browser = await chromium.launch(), errors = [];
+  const open = async viewport => {
+    const page = await (await browser.newContext({ viewport })).newPage();
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', e => errors.push(e.message));
+    await page.route('https://fonts.*/**', r => r.abort());
+    await page.route('https://rebrickable.com/api/**', async route => {
+      const u = new URL(route.request().url()), p = u.pathname;
+      const json = (b, status) => route.fulfill({ status: status || 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(b) }).catch(() => {});
+      if (p.endsWith('/lego/colors/')) return json({ next: null, results: Object.keys(C).map(n => ({ id: C[n][0], name: n, rgb: C[n][1] })).concat([{ id: -1, name: '[Unknown]', rgb: '' }, { id: 9999, name: '[Any Color]', rgb: '05131D' }]) });
+      if (p.endsWith('/sets/31313-1/')) return json({ set_num: '31313-1', name: 'Robot <EV3>', year: 2013, theme_id: 1, num_parts: 26, set_img_url: '' });
+      if (p.endsWith('/sets/31313-1/parts/')) return json({ next: null, results: [row('3673', 'Black', 20), row('3673', 'Black', 1, true), row('3001', 'Blue', 6)] });
+      if (p.endsWith('/sets/77-1/')) { await new Promise(r => setTimeout(r, 700)); return json({ set_num: '77-1', name: 'Slow', year: 2013, num_parts: 1 }); }
+      if (p.endsWith('/sets/77-1/parts/')) return json({ next: null, results: [row('3001', 'Red', 1)] });
+      if (p.endsWith('/parts/3001/colors/')) return json({ next: null, results: [{ color_id: 4 }, { color_id: 1 }] });
+      if (p.endsWith('/lego/parts/') && u.searchParams.get('part_nums')) return json({ next: null, results: u.searchParams.get('part_nums').split(',').filter(n => NAMES[n]).map(n => ({ part_num: n, name: NAMES[n], part_img_url: '' })) });
+      if (p.endsWith('/lego/parts/')) return json({ count: 1, next: null, results: [{ part_num: '3001', name: 'Brick 2 x 4', part_img_url: '' }] });
+      return json({}, 404);
+    });
+    await page.goto('file://' + path.resolve(__dirname, '..', 'index.html'));
+    await page.evaluate(d => { Store.setSetting('apiKey', 'k'); Store.importJSON(d); }, JSON.stringify(DATA));
+    await page.click('#tabs a[href="#lists"]');
+    return page;
+  };
+  const page = await open({ width: 1280, height: 900 });
+  const text = s => page.textContent(s);
+  const tiles = () => page.$$eval('#list-stats .value', v => v.map(x => x.textContent).join());
+  const owned = () => page.evaluate(() => Store.entries().reduce((s, x) => s + x.quantity, 0));
+  const total = await owned();
+
+  // A list from a set
+  await page.click('#new-list'); check(await page.isVisible('#nl-number') && !(await page.isVisible('#nl-file')), 'asks only for what the choice needs'); await page.fill('#nl-number', '404'); await page.click('#nl-ok');
+  await page.waitForFunction(() => /no set 404-1/.test(document.querySelector('#nl-status').textContent));
+  check(true, 'an unknown set is explained');
+  await page.fill('#nl-number', '77'); await page.click('#nl-ok'); await page.click('#nl-cancel'); await page.waitForTimeout(1000);
+  check(await page.evaluate(() => Store.data.lists.length) === 0, 'cancelled while it was loading: nothing is added');
+  await page.click('#new-list'); await page.fill('#nl-number', '31313'); await page.click('#nl-ok');
+  await page.waitForSelector('#want-list');
+  check(await text('h1') === 'Robot <EV3>' && await tiles() === '26,12,3,2,11', "the plan's example, 20 pins and 6 bricks: needed, bins, not located, in sets, to buy: " + await tiles());
+  const pins = await text('#want-list .row:has-text("Pin")');
+  check(/Bin 1 8/.test(pins) && /Bin 4 4/.test(pins) && /Not located 3/.test(pins) && /5 to buy/.test(pins) && /15 of 20/.test(pins) && /2 more inside complete sets/.test(pins), 'pins: ' + pins);
+  check(/Similar: 5 Red/.test(await text('#want-list .row:has-text("Brick")')), 'bricks in another color are only mentioned');
+  check(await owned() === total, 'nothing on a list counts as owned');
+  await page.screenshot({ path: out + '/60-list.png', fullPage: true });
+  await page.check('#l-sets'); check(await tiles() === '26,12,3,2,9', 'with complete sets, 2 fewer to buy: ' + await tiles());
+  await page.check('#l-any'); check(await tiles() === '26,17,3,2,4', 'any color: 5 red bricks stand in: ' + await tiles());
+  await page.uncheck('#l-sets'); await page.uncheck('#l-any');
+  await page.click('#more'); check(await tiles() === '52,12,3,2,37', 'two of them need twice as much: ' + await tiles());
+  await page.click('#less');
+  await page.click('#list-stats [data-show="unlocated"]');
+  check((await page.$$('#want-list .row')).length === 1 && await page.getAttribute('#list-stats [data-show=""][aria-pressed="true"]', 'aria-pressed') === 'true', 'a total narrows the list');
+  await page.click('#list-stats [aria-pressed="true"]'); check((await page.$$('#want-list .row')).length === 2, 'and again shows everything');
+
+  // Buying some
+  await page.click('#want-list .row:has-text("Brick")'); await page.screenshot({ path: out + '/61-part.png' });
+  await page.click('#w-got');
+  check(await page.inputValue('#f-color') === 'Blue' && await page.inputValue('#f-number') === '3001', '"I got some" fills in the part');
+  await page.fill('#f-qty', '4'); await page.selectOption('#f-loc', 'A'); await page.click('#part-form [type=submit]');
+  await page.waitForSelector('#w-close'); check(/2 to buy/.test(await text('#dialog-body .big')), 'and fewer are left to buy');
+  await page.fill('#w-each', '3'); await page.click('#w-edit [type=submit]');
+  check(await tiles() === '23,15,3,2,5', 'needing fewer: ' + await tiles());
+
+  // Parts picked one by one
+  await page.click('#tabs a[href="#lists"]'); await page.click('#new-list'); await page.check('[value=parts]');
+  await page.click('#nl-ok'); check(/Give the list a name/.test(await text('#nl-status')), 'a list of picked parts needs a name');
+  await page.fill('#nl-name', 'Wishes'); await page.click('#nl-ok');
+  check(!(await page.isVisible('#w-n')), 'color and count wait until a part is picked');
+  const pick = async (color, n) => {
+    await page.fill('#find-q', '3001'); await page.press('#find-q', 'Enter'); await page.click('.find-row');
+    await page.waitForFunction(() => document.querySelectorAll('#color-grid button').length === 3);
+    await page.click(`#color-grid button:has-text("${color}")`); await page.fill('#w-n', String(n)); await page.click('#w-form [type=submit]');
+  };
+  await pick('Red', 4); check(/4 × Brick 2 x 4, Red/.test(await text('.added')), 'says what was added');
+  await page.screenshot({ path: out + '/62-pick.png' });
+  await pick('Any color', 6); await pick('Red', 1); await page.click('#w-done');
+  check(await tiles().then(t => t.split(',').filter((x, i) => i !== 3).join()) === '11,9,0,2', 'red first, then any color takes what is left (4 blue): ' + await tiles());
+  check(/Another list is counting/.test(await text('#list-clash')) && /Robot <EV3>/.test(await text('#want-list')), 'says when two lists count on the same pieces');
+  const wish = await page.evaluate(() => location.hash);
+
+  // Everything to buy: no piece used twice
+  await page.click('#tabs a[href="#lists"]'); await page.waitForSelector('.card'); check((await page.$$('.card')).length === 2, 'both lists are shown');
+  await page.screenshot({ path: out + '/63-lists.png' });
+  await page.click('#lists-all');
+  // Pins: 5. Bricks: 14 wanted (3 blue, 5 red, 6 any), 9 owned.
+  check(/^10 pieces/.test(await text('#buy-sum')), 'together they need: ' + await text('#buy-sum'));
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#l-file')]);
+  const csv = fs.readFileSync(await dl.path(), 'utf8');
+  check(csv === 'Part,Color,Quantity\n3001,9999,5\n3673,0,5\n' && /\.csv$/.test(dl.suggestedFilename()), 'the file to buy from: ' + JSON.stringify(csv));
+
+  // A parts file
+  const file = async (name, body) => { await page.click('#tabs a[href="#lists"]'); await page.click('#new-list'); await page.check('[value=file]'); await page.setInputFiles('#nl-file', { name, mimeType: 'text/csv', buffer: Buffer.from(body) }); await page.click('#nl-ok'); };
+  await file('Castle MOC.csv', '\uFEFFPart,Color,Quantity,Is Spare\r\n3001,4,2,False\r\n3001,4,3,False\r\n3023,71,7,False\r\n3023,71,1,True\r\nzz99,0,1,False\r\n3001,555,2,False\r\n3001,4,,False\r\n"3040a","Red","2",\r\n');
+  await page.waitForSelector('#rf-ok');
+  const review = await text('#dialog-body');
+  check(/15 pieces of 4 kinds/.test(review) && /1 spare piece left out/.test(review) && /doesn't know this part number.*zz99/.test(review) && (await page.$$('#rf-bad li')).length === 2 && /Row 7 .*no color “555”/.test(review), 'the file is checked first: ' + review);
+  await page.screenshot({ path: out + '/64-file.png' });
+  check(await page.evaluate(() => Store.data.lists.length) === 2, 'nothing is saved before you agree');
+  await page.click('#rf-ok'); await page.waitForSelector('#want-list');
+  check(await text('h1') === 'Castle MOC' && /Plate 1 x 2/.test(await text('#want-list')), 'named after the file, with part names');
+  await file('b.csv', csv); await page.click('#rf-ok'); await page.waitForSelector('#want-list');
+  check(/Any color/.test(await text('#want-list')) && /^10,/.test(await tiles()), 'its own file can be read back');
+  for (const [body, want] of [['<INVENTORY></INVENTORY>', /XML/], ['Name;Size\na;b', /names the columns/], ['', /names the columns/], ['Part,Color,Quantity\n', /no parts/]]) {
+    await file('x.csv', body); await page.waitForSelector('#nl-status.error'); check(want.test(await text('#nl-status')), 'explains: ' + await text('#nl-status')); await page.click('#nl-cancel');
+  }
+  const tricky = await page.evaluate(() => [Rebrickable.parsePartsFile('BLItemNo\tBLColorId\tColorName\tQty\n3001\t5\tRed\t2', [{ id: 4, name: 'Red', rgb: '' }]), Rebrickable.parsePartsFile('3001,4,2\n3001,,1', [{ id: 4, name: 'Red', rgb: '' }])].map(r => r.lines.map(l => l.partNumber + l.colorID + 'x' + l.quantity).join()).join('|'));
+  check(tricky === '30014x2|30014x2,3001-1x1', 'tabs, color names, and no first row: ' + tricky);
+
+  // Keeping, editing, deleting
+  await page.evaluate(w => { location.hash = w; }, wish); await page.click('#l-edit'); await page.fill('#le-name', 'Wish <b>'); await page.fill('#le-notes', 'For Friday'); await page.click('#le-form [type=submit]');
+  check(await text('h1') === 'Wish <b>' && /For Friday/.test(await text('#main')), 'name and notes');
+  const before = await page.evaluate(() => JSON.stringify([Store.data.lists, Store.data.wants.map(w => Object.entries(w).sort())]));
+  await page.evaluate(() => Store.importJSON(Store.exportJSON()));
+  check(await page.evaluate(() => JSON.stringify([Store.data.lists, Store.data.wants.map(w => Object.entries(w).sort())])) === before, 'a backup has the lists');
+  await page.reload(); check(await text('h1') === 'Wish <b>', 'still there after a reload');
+  await page.click('#want-list .row'); await page.click('#w-remove'); check((await page.$$('#want-list .row')).length === 1, 'a part comes off');
+  await page.click('#l-delete'); await page.click('#cf-ok');
+  check(await page.evaluate(w => !Store.data.wants.some(x => '#list-' + x.listID === w) && location.hash === '#lists', wish), 'a deleted list takes its parts along');
+  await page.evaluate(() => { location.hash = 'list-gone'; }); check(/List not found/.test(await text('#main')), 'a list that is gone');
+  // From "Can I build it?"
+  await page.click('#tabs a[href="#build"]'); await page.fill('#build-number', '31313'); await page.click('#build-btn'); await page.click('#build-save');
+  await page.waitForSelector('#want-list'); check(await text('h1') === 'Robot <EV3>', 'a checked set can be saved as a list');
+
+  // No piece is ever used twice, whatever the lists ask for
+  const odd = await page.evaluate(() => {
+    const pick = a => a[Math.floor(Math.random() * a.length)], n = k => 1 + Math.floor(Math.random() * k), fails = [];
+    for (let t = 0; t < 400; t++) {
+      const p = () => ({ partNumber: pick(['1', '2', '2a']), colorID: pick([-1, 0, 1]), colorName: 'Unknown' });
+      const items = Array.from({ length: n(8) }, () => { const x = p(); return Object.assign(x, { key: Store.groupKey(x), quantity: n(6), coll: pick(['', 'x']), kind: pick(['bin', 'unlocated', 'set']), place: '' }); });
+      const lines = Array.from({ length: n(6) }, () => { const x = p(); return Object.assign(x, { key: Store.groupKey(x), need: n(9), anyColor: x.colorID === -1 || pick([true, false]), useSets: pick([true, false]), colls: pick([{ '': true }, { '': true, x: true }]) }); });
+      const rows = Store.matchStock(lines, items), used = new Map();
+      rows.forEach(r => {
+        r.from.forEach(f => { used.set(f.item, (used.get(f.item) || 0) + f.quantity); if (!r.line.colls[f.item.coll] || (f.item.kind === 'set' && !r.line.useSets) || f.item.partNumber !== r.line.partNumber || (!r.line.anyColor && f.item.key !== r.line.key)) fails.push('wrong piece'); });
+        if (r.bin + r.unlocated + r.set + r.buy !== r.line.need) fails.push('does not add up');
+        if (r.buy && items.some(i => i.key === r.line.key && r.line.colls[i.coll] && (i.kind !== 'set' || r.line.useSets) && i.quantity > (used.get(i) || 0) && rows.indexOf(r) === rows.length - 1)) fails.push('buys what is there');
+      });
+      used.forEach((q, i) => { if (q > i.quantity) fails.push('used twice'); });
+    }
+    return fails;
+  });
+  check(!odd.length, '400 random cases: no piece used twice, every line adds up ' + odd.slice(0, 3));
+
+  const phone = await open({ width: 390, height: 844 });
+  await phone.click('#new-list'); await phone.fill('#nl-number', '31313'); await phone.click('#nl-ok'); await phone.waitForSelector('#want-list');
+  check(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a phone');
+  await phone.screenshot({ path: out + '/65-phone.png', fullPage: true });
+  check(errors.length === 0, 'no JS errors ' + JSON.stringify(errors));
+  await browser.close();
+})().catch(e => { console.error(e); process.exit(1); });

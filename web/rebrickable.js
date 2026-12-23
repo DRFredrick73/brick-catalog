@@ -74,6 +74,23 @@ var Rebrickable = (function () {
     return { partNumber: j.part_num, name: j.name, imageURL: j.part_img_url || "" };
   }
 
+  // GET /lego/parts/?part_nums= : names and pictures for many parts at once.
+  // Returns { <number, lower case>: { partNumber, name, imageURL } }, without the ones it doesn't know.
+  async function getParts(numbers, apiKey, fetchImpl) {
+    var out = {};
+    for (var i = 0; i < numbers.length; i += 100) {
+      var next = BASE + "parts/?page_size=1000&part_nums=" + encodeURIComponent(numbers.slice(i, i + 100).join(","));
+      for (var pages = 0; next && pages < 10; pages++) {
+        var j = await get(next, apiKey, "Rebrickable has none of these parts.", fetchImpl);
+        j.results.forEach(function (p) {
+          out[p.part_num.toLowerCase()] = { partNumber: p.part_num, name: p.name, imageURL: p.part_img_url || "" };
+        });
+        next = j.next;
+      }
+    }
+    return out;
+  }
+
   // An element number (on LEGO's parts lists and bags, like 300121) means one part in one color.
   // They're 6 to 8 digits; a few part numbers are too, so callers try the other if one isn't found.
   function looksLikeElement(number) { return /^\d{6,8}$/.test(String(number).trim()); }
@@ -217,7 +234,70 @@ var Rebrickable = (function () {
     return lines;
   }
 
+  // ---- Parts files ----
+  var ANY_COLOR = 9999; // Rebrickable's own number for "any color"
+  // Splits CSV text into rows of cells. Handles quotes, and tabs or semicolons instead of commas.
+  function readCSV(text) {
+    text = String(text).replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    var first = text.split("\n")[0];
+    var by = ["\t", ";", ","].sort(function (a, b) { return first.split(b).length - first.split(a).length; })[0];
+    var rows = [[""]], quoted = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i], row = rows[rows.length - 1];
+      if (quoted) {
+        if (ch !== '"') row[row.length - 1] += ch;
+        else if (text[i + 1] === '"') { row[row.length - 1] += '"'; i++; }
+        else quoted = false;
+      } else if (ch === '"' && !row[row.length - 1].trim()) { quoted = true; row[row.length - 1] = ""; }
+      else if (ch === by) row.push("");
+      else if (ch === "\n") rows.push([""]);
+      else row[row.length - 1] += ch;
+    }
+    return rows.map(function (r) { return r.map(function (c) { return c.trim(); }); });
+  }
+  // Reads a parts list with the columns Part, Color and Quantity, the way Rebrickable exports it. A color is
+  // Rebrickable's number or its name; empty means any. Returns { lines, bad: [{ row, text, why }], spares }.
+  function parsePartsFile(text, colors) {
+    if (/^\s*</.test(text)) throw RebrickableError("format", "This is an XML file, not a CSV one. On Rebrickable, choose the CSV export for the parts list.");
+    var rows = readCSV(text), head = rows[0].map(function (c) { return c.toLowerCase().replace(/[^a-z]/g, ""); });
+    var column = function (names) { return names.reduce(function (at, n) { return at >= 0 ? at : head.indexOf(n); }, -1); };
+    var part = column(["part", "partnum", "partnumber", "partno", "blitemno", "itemno"]);
+    var color = column(["colorname", "colourname", "color", "colorid", "colour", "colourid"]);
+    var qty = column(["quantity", "qty", "count"]), spare = column(["isspare", "spare"]), start = 1;
+    if (part < 0 && color < 0 && qty < 0 && rows[0].length >= 3 && /^\d+$/.test(rows[0][2])) { part = 0; color = 1; qty = 2; start = 0; }
+    if (part < 0 || color < 0 || qty < 0)
+      throw RebrickableError("format", "The file needs a first row that names the columns: Part, Color and Quantity.");
+    var out = { lines: [], bad: [], spares: 0 }, found = [];
+    rows.slice(start).forEach(function (r, i) {
+      if (!r.join("")) return;
+      var bad = function (why) { out.bad.push({ row: i + start + 1, text: r.join(", "), why: why }); };
+      var n = /^\d+$/.test(r[qty] || "") ? parseInt(r[qty], 10) : 0, c = r[color] || "";
+      if (!r[part]) return bad("no part number");
+      if (!(n > 0 && n <= 100000)) return bad("no quantity");
+      if (spare >= 0 && /^(true|t|yes|1)$/i.test(r[spare] || "")) { out.spares += n; return; }
+      var match = /^-?\d+$/.test(c) ? colors.find(function (x) { return x.id === +c; })
+        : colors.find(function (x) { return x.name.toLowerCase() === c.toLowerCase(); });
+      var any = !c || c === "-1" || +c === ANY_COLOR || /any color/i.test(c);
+      if (!match && !any) return bad("Rebrickable has no color “" + c + "”");
+      found.push({ partNumber: r[part], partName: "Part " + r[part], imageURL: "", quantity: n, isSpare: false,
+        colorID: any ? -1 : match.id, colorName: any ? "Unknown" : match.name, colorRGB: any ? "" : match.rgb });
+    });
+    out.lines = consolidate(found, false);
+    return out;
+  }
+  // The other way: rows for a file Rebrickable can import. lines: { partNumber, colorID, quantity }.
+  function writePartsFile(lines) {
+    return "Part,Color,Quantity\n" + lines.map(function (l) {
+      var n = /[",\n]/.test(l.partNumber) ? '"' + l.partNumber.replace(/"/g, '""') + '"' : l.partNumber;
+      return n + "," + (l.colorID === -1 ? ANY_COLOR : l.colorID) + "," + l.quantity;
+    }).join("\n") + "\n";
+  }
+
   return {
+    getParts: getParts,
+    parsePartsFile: parsePartsFile,
+    writePartsFile: writePartsFile,
+    ANY_COLOR: ANY_COLOR,
     normalizeSetNumber: normalizeSetNumber,
     getSet: getSet,
     getPart: getPart,
