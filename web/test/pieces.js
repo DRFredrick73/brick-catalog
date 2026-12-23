@@ -159,7 +159,7 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
     const total = () => Store.entries().reduce((s, h) => s + h.quantity, 0);
     for (let i = 0; i < 600; i++) {
       const sets = Store.data.sets, s = sets.length && sets[rnd(sets.length)], h = Store.data.holdings[rnd(Store.data.holdings.length || 1)];
-      const was = total(); let same = false, what = rnd(9);
+      const was = total(); let same = false, what = rnd(11);
       if (what === 0 && sets.length < 6) Store.importSet({ setNumber: rnd(3) + '-1', name: 'S' }, parts.map(p => Object.assign({ quantity: 1 + rnd(5) }, p)), false, { status: rnd(2) ? 'parted' : 'complete', locationID: rnd(3) ? null : bins[0] });
       else if (what === 1) Store.addLoose(Object.assign({ quantity: rnd(6), locationID: bins[rnd(2)], source: s && s.status === 'parted' && rnd(2) ? Store.tagOf(s) : 'loose' }, parts[rnd(3)]));
       else if (what === 2 && s) { Store.moveSet(s.id, rnd(4)); same = true; }
@@ -169,6 +169,14 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
       else if (what === 6 && s && !rnd(4)) Store.deleteSet(s.id, !!rnd(2));
       else if (what === 7 && s) Store.changeCopies(s.id, rnd(2) ? 1 : -1);
       else if (what === 8 && s) Store.setLost(s.id, '3000|4', rnd(4));
+      else if (what > 8 && h) {
+        // Moving: between bins and to no bin, the total stays; in or out of a set, only the rule below holds.
+        const to = rnd(3) ? { locationID: [bins[0], bins[1], null][rnd(3)] } : s ? { setID: s.id } : { locationID: null };
+        same = !to.setID && !Store.placeOf(h).set;
+        const all = () => Store.data.holdings.reduce((a, x) => a + x.quantity, 0), had = all();
+        Store.movePieces(h.id, 1 + rnd(h.quantity + 1), to);
+        if (all() !== had) return 'step ' + i + ': moving changed how many are logged';
+      }
       if (same && total() !== was) return 'step ' + i + ' kind ' + what + ': ' + was + ' became ' + total();
       const tags = {}; for (const x of Store.data.sets) { if (tags[Store.tagOf(x)]) return 'two sets share a tag'; tags[Store.tagOf(x)] = x; }
       for (const p of parts) {

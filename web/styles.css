@@ -303,3 +303,4 @@ ol.list { padding: 0; margin: 0; list-style: none; }
 .choices button span { font-weight: 400; }
 .plain-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
 .plain-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.added { margin: 0; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }

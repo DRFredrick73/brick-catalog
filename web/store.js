@@ -199,6 +199,7 @@ var Store = (function () {
   // Returns { holding, merged }.
   function addLoose(fields) {
     var probe = normalize({ holdings: [Object.assign({ source: "loose", addedAt: now() }, fields)] }).holdings[0];
+    freeIfNowhere(probe);
     var merged = put(probe);
     save();
     return { holding: merged || probe, merged: !!merged };
@@ -354,8 +355,45 @@ var Store = (function () {
 
   function updateHolding(id, fields) {
     var h = data.holdings.find(function (x) { return x.id === id; });
-    if (h) { Object.assign(h, fields); save(); }
-    return !!h;
+    if (!h) return false;
+    Object.assign(h, fields);
+    if ("locationID" in fields || "source" in fields) freeIfNowhere(h);
+    if (["locationID", "source", "partNumber", "colorID"].some(function (f) { return f in fields; })) {
+      // Now the same part in the same place as another entry: they become one.
+      data.holdings = data.holdings.filter(function (x) { return x !== h; });
+      put(h);
+    }
+    save();
+    return true;
+  }
+  // Reserved for a set in pieces but without a location would mean "not located". These are in hand.
+  function freeIfNowhere(h) {
+    if (h.locationID || h.source === "loose") return;
+    var set = data.sets.find(function (s) { return tagOf(s) === h.source; });
+    if (set && set.status === "parted") h.source = "loose";
+  }
+  // Moves some pieces of an entry. to: { locationID } (null for no bin yet), or { setID }, a complete set
+  // they go inside of. Returns how many moved.
+  function movePieces(id, count, to) {
+    var h = data.holdings.find(function (x) { return x.id === id; });
+    count = h ? Math.min(h.quantity, Math.max(0, count)) : 0;
+    if (!count) return 0;
+    var into = to.setID ? setByID(to.setID) : null;
+    if (to.setID && (!into || into.status !== "complete")) return 0;
+    var fromSet = placeOf(h).set, all = count === h.quantity;
+    if (into && into === fromSet) return 0;
+    if (all) data.holdings = data.holdings.filter(function (x) { return x !== h; }); else h.quantity -= count;
+    if (into) addToComplete(into, [Object.assign(partFields(h), { quantity: count })]);
+    else {
+      // The whole entry keeps its id, so a change someone else is making to it isn't lost.
+      var moved = all ? h : Object.assign({}, h, { id: uid(), quantity: count, notes: "" });
+      moved.locationID = to.locationID || null;
+      if (fromSet) moved.source = "loose";
+      freeIfNowhere(moved);
+      put(moved);
+    }
+    save();
+    return count;
   }
   function deleteHolding(id) {
     data.holdings = data.holdings.filter(function (x) { return x.id !== id; });
@@ -384,9 +422,7 @@ var Store = (function () {
     data.holdings.forEach(function (h) {
       if (h.locationID !== id) return;
       h.locationID = null;
-      var set = data.sets.find(function (s) { return tagOf(s) === h.source; });
-      // Reserved with no location would mean "not located", but these were found.
-      if (set && set.status === "parted") h.source = "loose";
+      freeIfNowhere(h);
     });
     data.sets.forEach(function (s) { if (s.locationID === id) s.locationID = null; });
     save();
@@ -753,7 +789,7 @@ var Store = (function () {
   return {
     get data() { return data; },
     load: load, onChange: function (f) { listeners.push(f); },
-    addHolding: addHolding, updateHolding: updateHolding, deleteHolding: deleteHolding,
+    addHolding: addHolding, updateHolding: updateHolding, movePieces: movePieces, deleteHolding: deleteHolding,
     addLoose: addLoose, groupKey: groupKey, placeOf: placeOf, tagOf: tagOf,
     entries: entries, piecedSets: piecedSets, setLines: setLines, setSummary: setSummary, linesFor: linesFor, possibleFor: possibleFor,
     gaps: gaps, markGone: markGone, setLost: setLost, acceptPart: acceptPart, moveSet: moveSet, putRest: putRest, changeCopies: changeCopies,

@@ -52,6 +52,7 @@ In the web app, the key is saved to your sign-in, or only in that browser if you
 5. CSV import and export, plus a backup file.
 6. "What can I build": percentage owned and missing parts for any set (done in the web app, under **Can I build it?**).
 7. Sets in pieces: add a set you own without knowing where its pieces are. They count as "not located" until you log them, without counting twice, and you choose which set gets found pieces first (done in the web app).
+8. Moving and quick adding: move part of a count between bins or in and out of a complete set, add one part after another in the same bin, and use element numbers, which also give the color (done in the web app).
 
 ## Data
 

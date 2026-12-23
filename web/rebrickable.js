@@ -74,6 +74,17 @@ var Rebrickable = (function () {
     return { partNumber: j.part_num, name: j.name, imageURL: j.part_img_url || "" };
   }
 
+  // An element number (on LEGO's parts lists and bags, like 300121) means one part in one color.
+  // They're 6 to 8 digits; a few part numbers are too, so callers try the other if one isn't found.
+  function looksLikeElement(number) { return /^\d{6,8}$/.test(String(number).trim()); }
+  // GET /lego/elements/{element_id}/
+  async function getElement(elementID, apiKey, fetchImpl) {
+    var url = BASE + "elements/" + encodeURIComponent(String(elementID).trim()) + "/";
+    var j = await get(url, apiKey, "Rebrickable has no element " + elementID + ".", fetchImpl);
+    return { partNumber: j.part.part_num, name: j.part.name, imageURL: j.element_img_url || j.part.part_img_url || "",
+      color: { id: j.color.id, name: j.color.name, rgb: j.color.rgb || "", isTrans: !!j.color.is_trans } };
+  }
+
   // GET /lego/parts/?search= : one page of parts whose name or number matches the words.
   // Pass the previous answer's next to get the following page. Returns { parts, count, next }.
   async function searchParts(query, apiKey, next, fetchImpl) {
@@ -210,6 +221,8 @@ var Rebrickable = (function () {
     normalizeSetNumber: normalizeSetNumber,
     getSet: getSet,
     getPart: getPart,
+    looksLikeElement: looksLikeElement,
+    getElement: getElement,
     searchParts: searchParts,
     getPartColorImage: getPartColorImage,
     getPartColors: getPartColors,

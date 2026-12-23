@@ -250,7 +250,8 @@
       '<p class="muted small" style="margin:0">Click a place to change its count, move it, or add notes.' +
         (rows.some(function (h) { return h.unlocated; }) ? " Click “Not located” when you find some." : "") + '</p>' +
       '<div class="actions">' + (docked ? "" : '<button id="p-close">Close</button>') +
-      '<button class="primary" id="p-add">Add more of this part</button></div>';
+      (rows.some(canMove) ? '<button id="p-move">Move…</button>' : "") +
+      '<button class="primary" id="p-add">Add more</button></div>';
   }
 
   function bindPartDetail(root, g, docked) {
@@ -258,6 +259,7 @@
     var back = function () { openPart(key); };
     on($("#p-close", root), "click", closeDialog);
     bindRows($("#part-places", root), function (id) { editHolding(id, null, docked ? null : back); });
+    on($("#p-move", root), "click", function () { movePart(key, docked ? closeDialog : back); });
     on($("#p-add", root), "click", function () {
       var first = g.holdings[0];
       editHolding(null, {
@@ -266,6 +268,58 @@
       }, docked ? null : back);
     });
   }
+  function canMove(h) { return !h.unlocated && h.quantity > 0; }
+
+  // Moves some or all of a part's pieces to another bin, or in or out of a complete set.
+  function movePart(key, done) {
+    var g = findGroup(key), rows = g ? g.holdings.filter(canMove).sort(function (a, b) { return b.quantity - a.quantity; }) : [];
+    if (!rows.length) { done(); return; }
+    var complete = Store.data.sets.filter(function (s) { return s.status === "complete"; }).sort(byName);
+    openDialog("<h2>Move " + esc(g.partName) + "</h2>" +
+      '<p style="margin:0">' + swatch(g.colorRGB) + esc(g.partNumber) + " · " + esc(g.colorName) + "</p>" +
+      '<form id="mv-form" class="grid2">' +
+      '<label style="grid-column:1/-1">From<select id="mv-from">' + rows.map(function (h) {
+        var kept = Store.placeOf(h).set || h.source === "loose" ? null : Store.piecedSets().find(function (s) { return Store.tagOf(s) === h.source; });
+        return '<option value="' + esc(h.id) + '">' + esc(placeLabel(h)) + (kept ? ", reserved for " + esc(kept.name) : "") + " (" + num(h.quantity) + ")</option>";
+      }).join("") + "</select></label>" +
+      '<label>How many<input id="mv-n" type="number" min="1" inputmode="numeric" required></label>' +
+      '<label>To<select id="mv-to" required></select></label>' +
+      '<div class="actions" style="grid-column:1/-1"><button type="button" id="mv-cancel">Cancel</button><button class="primary" type="submit">Move</button></div></form>',
+      function (root) {
+        var fromEl = $("#mv-from", root), toEl = $("#mv-to", root), nEl = $("#mv-n", root);
+        var from = function () { return rows.find(function (h) { return h.id === fromEl.value; }); };
+        var drawTo = function () {
+          var h = from(), p = Store.placeOf(h), was = toEl.value;
+          var sets = complete.filter(function (s) { return s !== p.set; });
+          toEl.innerHTML = '<option value="">Pick a place</option>' +
+            Store.data.locations.filter(function (l) { return p.set || l.id !== p.locationID; }).sort(byName).map(function (l) {
+              return '<option value="bin:' + esc(l.id) + '">' + esc(l.name) + (l.purpose ? " · " + esc(l.purpose) : "") + "</option>";
+            }).join("") + (p.set || p.locationID ? '<option value="bin:">No bin yet</option>' : "") +
+            (sets.length ? '<optgroup label="Inside a complete set">' + sets.map(function (s) {
+              return '<option value="set:' + esc(s.id) + '">' + esc(s.name) + " (" + esc(s.setNumber) + ")</option>";
+            }).join("") + "</optgroup>" : "");
+          toEl.value = was;
+          if (!toEl.value) toEl.value = "";
+          nEl.max = nEl.value = h.quantity;
+        };
+        drawTo();
+        on(fromEl, "change", drawTo);
+        on($("#mv-cancel", root), "click", done);
+        on($("#mv-form", root), "submit", function (e) {
+          e.preventDefault();
+          var h = from(), to = toEl.value, name = toEl.selectedOptions[0].textContent, place = placeLabel(h);
+          var intoSet = to.indexOf("set:") === 0, before = Store.gaps(), left = totalMissing(before);
+          var n = Store.movePieces(h.id, parseInt(nEl.value, 10) || 0, intoSet ? { setID: to.slice(4) } : { locationID: to.slice(4) || null });
+          done();
+          if (!n) { toast("Nothing was moved. That place may have changed meanwhile."); return; }
+          var filled = left - totalMissing(Store.gaps());
+          toast("Moved " + num(n) + " to " + name + "." + (filled > 0 ? " A set was waiting for " + num(filled) + " of them, so fewer are not located now." : ""));
+          if (filled < 0) askAboutMissing(before, place, intoSet ? name : "");
+        });
+      });
+  }
+  function totalMissing(gaps) { return Object.keys(gaps).reduce(function (n, k) { return n + gaps[k].missing; }, 0); }
+
   // The sets in pieces that are still missing this part: "Castle (4) and Police Car (2)".
   function waitingFor(key) {
     var names = Store.linesFor(key).filter(function (l) { return l.missing; }).map(function (l) { return l.set.name + " (" + num(l.missing) + ")"; });
@@ -505,7 +559,7 @@
       box.innerHTML = found.slice(0, shown).map(function (p, i) {
         return '<li><button type="button" class="find-row" data-i="' + i + '">' + img(p.imageURL, "thumb") +
           '<span><span class="name">' + esc(p.name) + '</span><span class="muted small">' + esc(p.partNumber) +
-          (p.owned ? " · you have " + num(p.owned) : "") + "</span></span></button></li>";
+          (p.color ? " · " + swatch(p.color.rgb) + esc(p.color.name) : "") + (p.owned ? " · you have " + num(p.owned) : "") + "</span></span></button></li>";
       }).join("") + (!busy && (found.length > shown || next)
         ? '<li><button type="button" id="find-more">Show more</button></li>' : "");
       $all(".find-row", box).forEach(function (b) {
@@ -521,7 +575,14 @@
       var mine = ++run;
       draw(true);
       note.textContent = "Searching…";
-      Rebrickable.searchParts(q, Store.getSetting("apiKey", ""), page).then(function (r) {
+      var key = Store.getSetting("apiKey", "");
+      var element = page || !Rebrickable.looksLikeElement(q) ? Promise.resolve(null)
+        : Rebrickable.getElement(q, key).catch(function (e) { if (e.code === "notFound") return null; throw e; });
+      element.then(function (e) {
+        // One part in one color: nothing else to look for.
+        if (e) return { parts: [Object.assign(e, { element: q })], next: null };
+        return Rebrickable.searchParts(q, key, page);
+      }).then(function (r) {
         if (mine !== run) return; // typed something else meanwhile
         var have = {};
         found.forEach(function (p) { have[p.partNumber.toLowerCase()] = true; });
@@ -555,7 +616,8 @@
 
   // Edit one entry (id), or add loose parts (no id), optionally pre-filled (prefill).
   // back: what to show when done, instead of just closing (the part's breakdown).
-  function editHolding(id, prefill, back) {
+  // batch: adding one part after another: { locationID, count, said }, where the last one went, how many so far, what happened.
+  function editHolding(id, prefill, back, batch) {
     if (id && id.indexOf("unlocated|") === 0) {
       // Found some of the pieces that weren't located: that's logging them.
       var u = Store.entries().find(function (x) { return x.id === id; });
@@ -568,7 +630,7 @@
     var h = id ? Store.data.holdings.find(function (x) { return x.id === id; }) : null;
     var opened = h ? Object.assign({}, h) : null; // as the form shows it, to tell what was changed
     var v = h || Object.assign({ partNumber: "", partName: "", colorName: "", colorID: -1, colorRGB: "", imageURL: "", quantity: 1,
-      isEstimate: false, locationID: "", notes: "", source: "loose" }, prefill || {}, { quantity: 1, notes: "", isEstimate: false });
+      isEstimate: false, locationID: "", notes: "", source: "loose" }, prefill || {}, { quantity: 1, notes: "", isEstimate: false }, batch ? { locationID: batch.locationID } : {});
     var inSet = h ? Store.placeOf(h).set : null;
     var done = function () { if (back) back(); else closeDialog(); };
     var colors = [];
@@ -579,10 +641,11 @@
 
     openDialog(
       '<h2>' + (h ? esc(h.partName) + ' <span class="muted" style="font-weight:500">· ' + esc(placeLabel(h)) + "</span>"
-        : prefill ? (prefill.found ? "Found: " : "Add more ") + esc(v.partName) : "Add part") + "</h2>" +
+        : prefill ? (prefill.found ? "Found: " : "Add more ") + esc(v.partName) : batch ? "Add another part" : "Add part") + "</h2>" +
+      (batch ? '<p class="added" id="f-added" role="status">✓ ' + esc(batch.said) + (batch.count > 1 ? " " + num(batch.count) + " entries added so far." : "") + "</p>" : "") +
       (!h && prefill && prefill.found ? '<p style="margin:0">' + esc(prefill.found) + "</p>" : "") +
       (h || prefill ? "" :
-        '<div class="find"><label>Find a part<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="like plate 2 x 4, or 3001"></label>' +
+        '<div class="find"><label>Find a part<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="like plate 2 x 4, 3001, or 300121"></label>' +
         '<p class="muted small" id="find-status" role="status"></p><ul id="find-results"></ul></div>') +
       '<img id="f-img" alt="" style="max-height:140px;max-width:100%;object-fit:contain;background:#fff;border-radius:8px;justify-self:start"' +
         (imageURL ? ' src="' + esc(imageURL) + '"' : " hidden") + ">" +
@@ -594,7 +657,7 @@
       '<p class="muted small" id="f-color-hint" style="margin:6px 0"></p>' +
       '<div class="color-grid" id="color-grid" role="group" aria-label="Colors"></div></details>' +
       '<p class="muted small" id="f-status" role="status" style="grid-column:1/-1;margin:0">' +
-        (h || prefill ? "" : "Search above, or type the part number here, and the name and picture fill in.") + "</p>" +
+        (h || prefill ? "" : "Search above, or type the part or element number here, and the name and picture fill in.") + "</p>" +
       '<label style="grid-column:1/-1">Name<input id="f-name" value="' + esc(v.partName) + '" placeholder="for example Brick 2 x 4"></label>' +
       '<label>Quantity<input id="f-qty" type="number" min="0" max="100000" inputmode="numeric" value="' + esc(v.quantity) + '"></label>' +
       (inSet
@@ -608,7 +671,11 @@
       '<p class="error" id="f-error" style="grid-column:1/-1;margin:0" hidden></p>' +
       '<div class="actions" style="grid-column:1/-1">' +
       (h ? '<button type="button" class="danger" id="f-delete" style="margin-right:auto">Delete</button>' : "") +
-      '<button type="button" id="f-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
+      '<button type="button" id="f-cancel">' + (batch ? "Done" : "Cancel") + "</button>" +
+      // Enter presses the main button: while adding many, that's the one that goes on.
+      (h || prefill ? '<button class="primary" type="submit">Save</button>'
+        : batch ? '<button type="button" id="f-other">Save and finish</button><button class="primary" type="submit">Save and add another</button>'
+        : '<button type="button" id="f-other">Save and add another</button><button class="primary" type="submit">Save</button>') + "</div></form>",
       function (root) {
         var numberEl = $("#f-number", root), nameEl = $("#f-name", root), colorEl = $("#f-color", root);
         var statusEl = $("#f-status", root), imgEl = $("#f-img", root);
@@ -659,8 +726,14 @@
           var key = Store.getSetting("apiKey", "");
           if (!key) { showImage(""); status("Add your Rebrickable API key in Settings to fill this in automatically."); return; }
           status("Looking up " + n + "…");
-          Rebrickable.getPart(n, key).then(function (p) {
+          var find = !Rebrickable.looksLikeElement(n) ? Rebrickable.getPart(n, key)
+            : Rebrickable.getElement(n, key).catch(function (e) {
+              if (e.code !== "notFound") throw e;
+              return Rebrickable.getPart(n, key);
+            });
+          find.then(function (p) {
             if (numberEl.value.trim().toLowerCase() !== n.toLowerCase()) return; // typed something else meanwhile
+            if (p.color) { useElement(p, n); return; }
             fill(p.name, p.imageURL, "✓ " + p.name + " (from Rebrickable)");
             fetchPartColors(n);
             colorImage();
@@ -669,6 +742,22 @@
             showImage("");
             status(err.message, err.code !== "notFound");
           });
+        }
+        // An element number says both the part and its color.
+        function useElement(p, n) {
+          clearTimeout(timer); clearTimeout(colorTimer);
+          numberEl.value = p.partNumber;
+          lastLooked = p.partNumber.toLowerCase();
+          if (!colors.some(function (c) { return c.id === p.color.id; })) colors.push(p.color);
+          colorEl.value = p.color.name;
+          colorFilter = "";
+          lastColorKey = lastLooked + "|" + p.color.id; // it came with its own picture
+          partColors = null; setColorOptions();
+          if (!nameEl.value.trim() || nameEl.value === autoName) nameEl.value = autoName = p.name;
+          showImage(p.imageURL);
+          drawSwatch(); drawFor();
+          fetchPartColors(p.partNumber);
+          status("✓ Element " + n + " is " + p.name + " in " + p.color.name + ". Now enter how many.");
         }
         // The colors the typed part comes in, so the color list only offers those.
         var partColors = null;       // [{ colorID, imageURL }] or null when not known
@@ -766,6 +855,7 @@
         });
         if ($("#find-q", root)) bindPartSearch(root, function (p) {
           clearTimeout(timer);
+          if (p.color) { nameEl.value = ""; useElement(p, p.element); $("#f-qty", root).select(); return; }
           numberEl.value = p.partNumber;
           lastLooked = p.partNumber.toLowerCase();
           nameEl.value = autoName = p.name;
@@ -790,6 +880,8 @@
         if (v.partNumber) fetchPartColors(v.partNumber);
 
         on($("#f-cancel", root), "click", done);
+        var goOn = !!batch;
+        on($("#f-other", root), "click", function () { goOn = !batch; $("#part-form", root).requestSubmit(); goOn = !!batch; });
         on($("a[href^='#set-']", root), "click", closeDialog);
         on($("#f-delete", root), "click", function (e) {
           if (e.target.dataset.armed) {
@@ -852,11 +944,18 @@
             var where = Store.location(fields.locationID);
             var still = Store.linesFor(Store.groupKey(result.holding)).reduce(function (s, l) { return s + l.missing; }, 0);
             var filled = waiting - still;
-            if (filled) toast((filled === fields.quantity ? num(filled) + (filled === 1 ? " piece" : " pieces") + " found" : num(filled) + " of them filled a gap in your sets") +
+            var said = "";
+            if (filled) said = ((filled === fields.quantity ? num(filled) + (filled === 1 ? " piece" : " pieces") + " found" : num(filled) + " of them filled a gap in your sets") +
               (still ? ". " + num(still) + " still not located." : ". All of these are located now."));
-            else toast(result.merged
+            else said = (result.merged
               ? "Added " + num(fields.quantity) + " to the " + num(before) + " already in " + (where ? where.name : "no bin") + "."
               : "Part added.");
+            if (goOn) {
+              editHolding(null, null, null, { locationID: fields.locationID, count: (batch ? batch.count : 0) + 1,
+                said: num(fields.quantity) + " × " + fields.partName + ", " + fields.colorName + (where ? ", in " + where.name : "") + ". " + (said === "Part added." ? "" : said) });
+              return;
+            }
+            toast(said);
           }
           done();
           if (fewer) askAboutMissing(gapsBefore, placeLabel(h));
@@ -866,7 +965,8 @@
   }
 
   // After a count went down: if sets in pieces are now short of those pieces, are they misplaced or gone?
-  function askAboutMissing(before, place) {
+  // intoSet: they were moved inside this complete set, so the ones the other set needs are different ones.
+  function askAboutMissing(before, place, intoSet) {
     var more = [], now = Store.gaps(), n = 0;
     Object.keys(now).forEach(function (k) {
       var d = now[k].missing - (before[k] ? before[k].missing : 0);
@@ -875,8 +975,14 @@
     if (!n) return;
     var one = n === 1;
     var names = more.map(function (m) { return Store.data.sets.find(function (s) { return s.id === m.setID; }).name; });
-    openDialog("<h2>What happened to " + (one ? "that piece" : "those " + num(n) + " pieces") + "?</h2>" +
-      "<p>" + esc(names.join(", ")) + (one ? " needs it" : " needs them") + ", and " + (one ? "it's" : "they're") + " no longer in " + esc(place) + ".</p>" +
+    var who = esc(names.join(", "));
+    openDialog(intoSet
+      ? "<h2>" + (one ? "That piece was" : num(n) + " of those pieces were") + " counted for " + who + "</h2>" +
+        "<p>Now that " + (one ? "it's" : "they're") + " inside " + esc(intoSet) + ", does " + who + " have others of its own?</p>" +
+        '<div class="choices"><button id="am-lost-track"><strong>Yes, somewhere</strong><span class="muted small">Those count as “not located”, so your total goes up by ' + num(n) + ".</span></button>" +
+        '<button id="am-gone"><strong>No, ' + (one ? "that was it" : "those were the ones") + '</strong><span class="muted small">Your total stays the same, and ' + who + " lists " + (one ? "it" : "them") + " as lost.</span></button></div>"
+      : "<h2>What happened to " + (one ? "that piece" : "those " + num(n) + " pieces") + "?</h2>" +
+      "<p>" + who + (one ? " needs it" : " needs them") + ", and " + (one ? "it's" : "they're") + " no longer in " + esc(place) + ".</p>" +
       '<div class="choices"><button id="am-lost-track"><strong>' + (one ? "It's" : "They're") + ' somewhere else</strong><span class="muted small">Counts as “not located” and stays in your total.</span></button>' +
       '<button id="am-gone"><strong>' + (one ? "It's" : "They're") + ' gone for good</strong><span class="muted small">Leaves your total, and the set shows ' + (one ? "it" : "them") + " as lost.</span></button></div>",
       function (root) {
