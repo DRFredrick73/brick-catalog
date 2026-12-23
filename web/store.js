@@ -384,13 +384,25 @@ var Store = (function () {
   }
 
   // ---- Settings (kept apart from the collection, never in backups) ----
+  // Signed in, the Rebrickable key is the account's (cloud.js); otherwise it's this browser's.
+  var accountKey = null, saveAccountKey = null;
+  function useAccountKey(key, save) { accountKey = key; saveAccountKey = save || null; }
+  function browserKey() { return readSetting("apiKey", ""); }
+  function forgetBrowserKey() { writeSetting("apiKey", ""); }
   function getSetting(name, fallback) {
+    return name === "apiKey" && accountKey !== null ? accountKey : readSetting(name, fallback);
+  }
+  function setSetting(name, value) {
+    if (name === "apiKey" && accountKey !== null) { accountKey = value; saveAccountKey(value); }
+    else writeSetting(name, value);
+  }
+  function readSetting(name, fallback) {
     try {
       var s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
       return name in s ? s[name] : fallback;
     } catch (e) { return fallback; }
   }
-  function setSetting(name, value) {
+  function writeSetting(name, value) {
     try {
       var s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
       s[name] = value;
@@ -409,6 +421,7 @@ var Store = (function () {
     normalize: normalize, useShared: useShared, leaveShared: leaveShared, setShared: setShared,
     replaceAll: replaceAll, localCopy: localCopy, setAsideLocal: setAsideLocal, asideCopy: asideCopy,
     exportJSON: exportJSON, importJSON: importJSON,
+    useAccountKey: useAccountKey, browserKey: browserKey, forgetBrowserKey: forgetBrowserKey,
     getSetting: getSetting, setSetting: setSetting,
     onError: null
   };

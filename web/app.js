@@ -1244,19 +1244,34 @@
   }
 
   // ---------- The shared collection ----------
-  var SYNC_TEXT = { saved: "Shared · saved", saving: "Shared · saving…", offline: "Shared · offline" };
+  var SYNC_TEXT = { saved: "Saved online", saving: "Saving…", offline: "Offline" };
   function drawAccount() {
     var el = $("#account");
     el.hidden = Cloud.state === "off";
     el.className = "account " + (Cloud.active ? Cloud.sync : "");
-    el.textContent = Cloud.active ? SYNC_TEXT[Cloud.sync] : Cloud.state === "signedOut" ? "Sign in to share" : "Opening…";
+    el.textContent = Cloud.active ? SYNC_TEXT[Cloud.sync] : Cloud.state === "signedOut" ? "Sign in to share" :
+      Cloud.state === "loading" ? "Opening…" : Cloud.state === "joining" ? "Saving…" : "Signed in";
+    var pick = $("#project"), list = Cloud.projects;
+    $("#switcher").hidden = list.length < 2;
+    pick.innerHTML = list.map(function (p) {
+      return '<option value="' + esc(p.id) + '"' + (p.id === Cloud.project ? " selected" : "") + ">" + esc(p.name) + "</option>";
+    }).join("");
+    pick.disabled = Cloud.state === "joining";
     el.title = Cloud.sync === "offline" ? "Changes are kept in this browser and sent when you're back online." : Cloud.email;
   }
 
-  // Shown instead of every screen until the shared collection is open.
+  // Shown instead of every screen until a collection is open.
   function renderCloudScreen() {
+    if (Cloud.state === "none") {
+      main.innerHTML = '<h1>Start a collection</h1><section class="lookup"><p>You\'re signed in as <strong>' + esc(Cloud.email) +
+        "</strong>, and you aren't in a collection yet. Start your own here. To join someone else's, ask them to add your address to it.</p>" +
+        newCollectionForm() + '<p><button id="cl-out">Sign out</button></p></section>';
+      bindNewCollection();
+      on($("#cl-out"), "click", Cloud.signOut);
+      return;
+    }
     if (Cloud.state !== "deciding") {
-      main.innerHTML = '<div class="empty-state"><h1>' + (Cloud.state === "joining" ? "Adding your parts…" : "Opening the shared collection…") + "</h1>" +
+      main.innerHTML = '<div class="empty-state"><h1>' + (Cloud.state === "joining" ? "Adding your parts…" : "Opening " + (Cloud.project ? "“" + esc(Cloud.current.name) + "”" : "your collections") + "…") + "</h1>" +
         (Cloud.slow ? "<p>This is taking longer than it should. Check your internet connection. On a work computer, the network may be blocking Google's storage (firestore.googleapis.com).</p>" +
           '<p><button id="cl-retry">Try again</button> <button id="cl-out">Sign out</button></p>' : "") + "</div>";
       on($("#cl-retry"), "click", function () { location.reload(); });
@@ -1270,15 +1285,16 @@
     if (p.sets) adds.push(plural(p.sets, "set", "sets"));
     if (p.locations) adds.push(plural(p.locations, "location", "locations"));
     main.innerHTML = '<h1>This browser has parts of its own</h1><section class="lookup">' +
-      "<p>The shared collection has " + plural(totalQty(d.holdings), "piece", "pieces") + ", " + plural(d.sets.length, "set", "sets") + " and " +
+      (Cloud.projects.length > 1 ? "<p>Choose what to do with them in <strong>" + esc(Cloud.current.name) + "</strong>. To put them in another collection, pick that one in the menu first.</p>" : "") +
+      "<p>“" + esc(Cloud.current.name) + "” has " + plural(totalQty(d.holdings), "piece", "pieces") + ", " + plural(d.sets.length, "set", "sets") + " and " +
       plural(d.locations.length, "location", "locations") + ". " +
       (adds.length ? "This browser has " + adds.join(", ") + " that it doesn't have." : "This browser has nothing new for it.") + "</p>" +
       (adds.length ? "<p>Pieces of the same part, color and bin are added together. If you typed the same parts in on two computers, they'd be counted twice.</p>" : "") +
-      (p.setsInBoth ? "<p>" + plural(p.setsInBoth, "set is", "sets are") + " in both. The shared one is kept, and this browser's isn't added again.</p>" : "") +
-      (p.different ? "<p>" + plural(p.different, "entry is", "entries are") + " in both with a different count. The shared count is kept.</p>" : "") +
+      (p.setsInBoth ? "<p>" + plural(p.setsInBoth, "set is", "sets are") + " in both. The online one is kept, and this browser's isn't added again.</p>" : "") +
+      (p.different ? "<p>" + plural(p.different, "entry is", "entries are") + " in both with a different count. The online count is kept.</p>" : "") +
       '<p class="muted">Either way, this browser\'s own list is kept as a file you can download in Settings.</p>' +
-      '<div class="bar">' + (adds.length ? '<button class="primary" id="jn-add">Add them to the shared collection</button>' : "") +
-      '<button id="jn-skip"' + (adds.length ? "" : ' class="primary"') + ">Use only the shared collection</button>" +
+      '<div class="bar">' + (adds.length ? '<button class="primary" id="jn-add">Add them to “' + esc(Cloud.current.name) + "”</button>" : "") +
+      '<button id="jn-skip"' + (adds.length ? "" : ' class="primary"') + ">Leave them out</button>" +
       '<button id="jn-out">Sign out, change nothing</button></div></section>';
     on($("#jn-add"), "click", function () { Cloud.join(true); });
     on($("#jn-skip"), "click", function () { Cloud.join(false); });
@@ -1287,19 +1303,142 @@
 
   function shareSection() {
     if (Cloud.state === "off") return "";
-    var body = Cloud.active
-      ? "<p>Signed in as <strong>" + esc(Cloud.email) + "</strong>. Everyone who's allowed in sees and changes the same collection.</p>" +
-        '<div class="bar"><button id="sign-out">Sign out</button></div>'
-      : "<p>Sign in to open the shared collection from any computer. Only the accounts on its list can open it.</p>" +
-        '<div class="bar"><button class="primary" id="sign-in">Sign in with Google</button></div>';
-    return '<section class="lookup"><h2>Shared collection</h2>' + body +
-      (Cloud.error ? '<p class="error" id="share-error" role="alert">' + esc(Cloud.error) + "</p>" : "") + "</section>";
+    var error = Cloud.error ? '<p class="error" id="share-error" role="alert">' + esc(Cloud.error) + "</p>" : "";
+    if (!Cloud.active) {
+      return '<section class="lookup"><h2>Online collections</h2>' +
+        "<p>Sign in to open your collections from any computer, and share them with people you choose.</p>" +
+        '<div class="bar"><button class="primary" id="sign-in">Sign in with Google</button></div>' + error + "</section>";
+    }
+    return '<section class="lookup"><h2>Online collections</h2>' +
+      "<p>Signed in as <strong>" + esc(Cloud.email) + '</strong>. <button id="sign-out">Sign out</button></p>' +
+      '<ul class="list" id="collections">' + Cloud.projects.map(collectionRow).join("") + "</ul>" +
+      (Cloud.oldRules
+        ? '<p id="old-rules">Separate collections, and saving your Rebrickable key to your sign-in, start working once the new rules are published in Firebase. Then reload this page.</p>'
+        : newCollectionForm()) + error + "</section>";
+  }
+  function collectionRow(p) {
+    var open = p.id === Cloud.project, mine = p.owner === Cloud.email;
+    var who = !p.members ? "Everyone who can sign in to the app"
+      : p.members.length === 1 ? "Only you" : "You and " + p.members.filter(function (m) { return m !== Cloud.email; }).join(", ");
+    var button = function (action, text, cls) {
+      return "<button" + (cls ? ' class="' + cls + '"' : "") + ' data-' + action + '="' + esc(p.id) + '">' + text + "</button>";
+    };
+    return '<li class="row"><div><div class="name">' + esc(p.name) + '</div><div class="meta"><span>' + esc(who) + "</span>" +
+      (open ? '<span class="tag">Open now</span>' : "") + '</div></div><span class="bar">' + (open ? "" : button("open", "Open")) +
+      (Cloud.oldRules ? "" : mine || !p.members ? button("edit", "Name and people") : button("leave", "Leave", "danger")) +
+      (mine && p.id !== "main" && !Cloud.oldRules ? button("remove", "Delete", "danger") : "") + "</span></li>";
+  }
+  function newCollectionForm() {
+    return '<form id="new-collection" class="bar"><label class="grow">New collection<input id="nc-name" maxlength="60" placeholder="like “My house”" autocomplete="off"></label>' +
+      '<button type="submit">Create</button></form><p class="muted small">Only you can open it until you add people.</p>';
+  }
+  function bindNewCollection() {
+    on($("#new-collection"), "submit", function (e) {
+      e.preventDefault();
+      var name = $("#nc-name").value.trim(), button = $("button", e.target);
+      if (!name) return;
+      button.disabled = true;
+      Cloud.create(name).then(function () { toast("“" + name + "” is ready."); }, function (err) { button.disabled = false; cloudFailed(err); });
+    });
+  }
+  function cloudFailed(e) {
+    console.warn(e);
+    toast(e.code === "permission-denied" ? "Firebase didn't allow that. Only a collection's owner can change it." : "That didn't work: " + e.message);
+  }
+  function bindShareSection() {
+    on($("#sign-in"), "click", Cloud.signIn);
+    on($("#sign-out"), "click", confirmSignOut);
+    bindNewCollection();
+    var each = function (action, fn) {
+      $all("#collections [data-" + action + "]").forEach(function (b) {
+        on(b, "click", function () { fn(Cloud.projects.find(function (p) { return p.id === b.dataset[action]; })); });
+      });
+    };
+    each("open", function (p) { Cloud.open(p.id); });
+    each("edit", editCollection);
+    each("leave", function (p) {
+      confirmDialog("Leave " + p.name + "?", "You won't see its parts any more, and nothing in it changes. Its owner, " + p.owner + ", can add you again.",
+        "Leave", function () { Cloud.leave(p.id).catch(cloudFailed); });
+    });
+    each("remove", function (p) {
+      confirmDialog("Delete " + p.name + "?", "This deletes the collection and every part in it, for everyone in it. It can't be undone. If you might want it back, cancel, open it, and download a backup first.",
+        "Delete for good", function () { Cloud.remove(p.id).then(function () { toast("Deleted."); }, cloudFailed); });
+    });
+  }
+  function confirmDialog(title, text, action, done) {
+    openDialog("<h2>" + esc(title) + "</h2><p>" + esc(text) + '</p><div class="actions"><button id="cf-cancel">Cancel</button>' +
+      '<button class="primary" id="cf-ok">' + esc(action) + "</button></div>", function (root) {
+      on($("#cf-cancel", root), "click", closeDialog);
+      on($("#cf-ok", root), "click", function () { closeDialog(); done(); });
+    });
+  }
+  function confirmSignOut() {
+    if (Cloud.sync === "saved") return Cloud.signOut();
+    confirmDialog("Some changes aren't online yet",
+      "They're kept in this browser and sent the next time you sign in here. To send them now, cancel, connect to the internet and wait for “Saved online”.",
+      "Sign out anyway", Cloud.signOut);
+  }
+
+  // A collection's name and who's in it. Nothing changes until Save.
+  function editCollection(p) {
+    var members = (p.members || [Cloud.email]).slice();
+    openDialog("<h2>" + esc(p.name) + '</h2><form id="ec-form" style="display:grid;gap:14px">' +
+      '<label>Name<input id="ec-name" maxlength="60" value="' + esc(p.name) + '"></label>' +
+      "<h3 style=\"margin:0\">People</h3>" +
+      (p.members ? "" : '<p style="margin:0">Right now, everyone who can sign in to the app can open this one. <strong>Once you save, only the people listed here can</strong>, and you\'ll be its owner.</p>') +
+      '<ul class="people" id="ec-people"></ul>' +
+      '<div class="bar" style="margin:0"><label class="grow">Add someone by their Gmail address<input id="ec-email" type="email" autocomplete="off"></label>' +
+      '<button type="button" id="ec-add">Add</button></div>' +
+      '<p class="muted small" style="margin:0">Someone new also has to be added to the list in the Firebase rules before they can sign in.</p>' +
+      '<p class="error" id="ec-error" role="alert" hidden></p>' +
+      '<div class="actions"><button type="button" id="ec-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
+      function (root) {
+        var input = $("#ec-email", root), error = $("#ec-error", root);
+        var fail = function (m) { error.textContent = m; error.hidden = !m; };
+        var draw = function () {
+          $("#ec-people", root).innerHTML = members.map(function (m) {
+            return "<li><span>" + esc(m) + "</span>" + (m === Cloud.email ? '<span class="muted">You, the owner</span>'
+              : '<button type="button" data-out="' + esc(m) + '">Remove</button>') + "</li>";
+          }).join("");
+          $all("[data-out]", root).forEach(function (b) {
+            on(b, "click", function () { members = members.filter(function (m) { return m !== b.dataset.out; }); draw(); });
+          });
+        };
+        // Adds what's typed, if anything. False if it isn't an address.
+        var add = function () {
+          var email = input.value.trim().toLowerCase();
+          fail("");
+          if (!email) return true;
+          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { fail("“" + email + "” isn't an email address."); return false; }
+          if (members.indexOf(email) < 0) members.push(email);
+          input.value = "";
+          draw();
+          return true;
+        };
+        draw();
+        on($("#ec-add", root), "click", add);
+        on(input, "keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); add(); } });
+        on($("#ec-cancel", root), "click", closeDialog);
+        on($("#ec-form", root), "submit", function (e) {
+          e.preventDefault();
+          if (!add()) return;
+          if (members.length > 20) { fail("A collection can have up to 20 people."); return; }
+          var button = $("button[type=submit]", root);
+          button.disabled = true;
+          Cloud.update(p.id, { name: $("#ec-name", root).value.trim() || p.name, members: members })
+            .then(function () { closeDialog(); toast("Saved."); }, function (err) { button.disabled = false; closeDialog(); cloudFailed(err); });
+        });
+      });
   }
 
   // Redraws after a change from someone else, keeping anything half typed on the screen.
   function redrawKeepingInput() {
     var active = document.activeElement, activeID = active && main.contains(active) ? active.id : "";
-    var kept = $all("input[id], select[id], textarea[id]", main).filter(function (el) { return el.type !== "file"; }).map(function (el) {
+    var kept = $all("input[id], select[id], textarea[id]", main).filter(function (el) {
+      if (el.type === "file") return false;
+      // Only what was typed or is in use; the rest is drawn fresh.
+      return el.id === activeID || (el.type === "checkbox" ? el.checked !== el.defaultChecked : el.tagName !== "SELECT" && el.value !== el.defaultValue);
+    }).map(function (el) {
       var sel = null;
       try { sel = [el.selectionStart, el.selectionEnd]; } catch (e) { /* not a text field */ }
       return { id: el.id, value: el.value, checked: el.checked, type: el.type, sel: sel };
@@ -1308,7 +1447,6 @@
     kept.forEach(function (k) {
       var el = document.getElementById(k.id);
       if (!el || !main.contains(el)) return;
-      if (k.id !== activeID && el.tagName === "SELECT") return;
       if (k.type === "checkbox" || k.type === "radio") el.checked = k.checked; else el.value = k.value;
       if (k.id !== activeID) return;
       el.focus({ preventScroll: true });
@@ -1331,12 +1469,14 @@
       "<h1>Settings</h1>" + shareSection() +
       '<section class="lookup"><h2>Rebrickable API key</h2>' +
       "<p>Adding a set needs a free API key. Make an account at <a href=\"https://rebrickable.com\">rebrickable.com</a>, " +
-      "open your account's Settings, choose the API tab, generate a key, and paste it here. It's kept only in this browser.</p>" +
+      "open your account's Settings, choose the API tab, generate a key, and paste it here. " +
+      (Cloud.active && !Cloud.oldRules ? "It's saved to your sign-in, so it works on every computer you sign in on. The other people in your collections can't see it."
+        : "It's kept only in this browser.") + "</p>" +
       '<div class="bar"><label class="grow">API key<input id="api-key" type="password" autocomplete="off" spellcheck="false" value="' + esc(Store.getSetting("apiKey", "")) + '"></label>' +
       '<label class="check" style="margin-bottom:10px"><input type="checkbox" id="show-key"> Show</label>' +
       '<button id="check-key">Check key</button></div><p id="key-result" role="status"></p></section>' +
       '<section class="lookup"><h2>Backup</h2>' +
-      "<p>Your collection (" + num(totalQty(d.holdings)) + " parts, " + num(d.sets.length) + " sets, " + num(d.locations.length) +
+      "<p>" + (Cloud.active ? "“" + esc(Cloud.current.name) + "”" : "Your collection") + " (" + num(totalQty(d.holdings)) + " parts, " + num(d.sets.length) + " sets, " + num(d.locations.length) +
       (Cloud.active ? " locations) is saved online. Download a backup now and then anyway, in case something is deleted by mistake.</p>"
         : " locations) is saved in this browser only. Clearing browsing data erases it, so download a backup now and then." +
           " A backup file also moves the collection to another computer.</p>") +
@@ -1344,16 +1484,7 @@
       '<label class="btn" style="display:flex;align-items:center;color:var(--ink);font-size:16px">Restore from backup…' +
       '<input type="file" id="restore" accept=".json,application/json" hidden></label></div>' +
       (Store.asideCopy() ? '<p>This browser also still has its own list from before you signed in. <button id="aside">Download it</button></p>' : "") + "</section>";
-    on($("#sign-in"), "click", Cloud.signIn);
-    on($("#sign-out"), "click", function () {
-      if (Cloud.sync === "saved") return Cloud.signOut();
-      openDialog("<h2>Some changes aren't online yet</h2><p>They're kept in this browser and sent the next time you sign in here. To send them now, connect to the internet and wait for “saved”.</p>" +
-        '<div class="actions"><button class="primary" id="so-cancel">Stay signed in</button><button id="so-ok">Sign out anyway</button></div>',
-        function (root) {
-          on($("#so-cancel", root), "click", closeDialog);
-          on($("#so-ok", root), "click", function () { closeDialog(); Cloud.signOut(); });
-        });
-    });
+    bindShareSection();
     on($("#aside"), "click", function () { downloadFile("brick-catalog-before-sharing.json", Store.asideCopy()); });
     on($("#api-key"), "input", function (e) { Store.setSetting("apiKey", e.target.value.trim()); $("#key-result").textContent = ""; });
     on($("#show-key"), "change", function (e) { $("#api-key").type = e.target.checked ? "text" : "password"; });
@@ -1370,7 +1501,8 @@
     });
     on($("#backup"), "click", function () {
       var day = new Date();
-      downloadFile("brick-catalog-" + day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" +
+      var which = Cloud.projects.length > 1 ? Cloud.current.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" : "";
+      downloadFile("brick-catalog-" + which + day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" +
         String(day.getDate()).padStart(2, "0") + ".json", Store.exportJSON());
     });
     on($("#restore"), "change", function (e) {
@@ -1381,7 +1513,7 @@
         var parsed;
         try { parsed = JSON.parse(text); if (!Array.isArray(parsed.holdings)) throw 0; }
         catch (x) { toast("That file isn't a Brick Catalog backup."); return; }
-        openDialog("<h2>Replace your collection?</h2><p>This replaces everything in " + (Cloud.active ? "the shared collection, for everyone who uses it," : "this browser") + " with the backup (" +
+        openDialog("<h2>Replace your collection?</h2><p>This replaces everything in " + (Cloud.active ? "“" + esc(Cloud.current.name) + "”, for everyone in it," : "this browser") + " with the backup (" +
           num((parsed.holdings || []).length) + " part entries, " + num((parsed.sets || []).length) + " sets). Download a backup of the current one first if you might want it.</p>" +
           '<div class="actions"><button id="rs-cancel">Cancel</button><button class="primary" id="rs-ok">Replace</button></div>',
           function (root) {
@@ -1404,12 +1536,19 @@
     if (fromElsewhere) redrawKeepingInput(); else route();
     window.scrollTo(0, y);
   });
-  var cloudState = "";
+  on($("#project"), "change", function (e) { Cloud.open(e.target.value); });
+  var cloudState = "", openID = "";
   Cloud.onChange(function () {
     drawAccount();
-    var now = [Cloud.state, Cloud.slow, Cloud.error].join("|");
+    var now = JSON.stringify([Cloud.state, Cloud.slow, Cloud.error, Cloud.project, Cloud.projects, Cloud.oldRules, Cloud.keyVersion]);
     if (now === cloudState) return; // only the saved/saving label changed
     cloudState = now;
+    if (Cloud.project !== openID) {
+      // Another collection: its bins and sets are different ones.
+      openID = Cloud.project;
+      partsState = { q: "", locationID: "", source: "", shown: PAGE };
+      if (location.hash.indexOf("#set-") === 0) { location.hash = "#sets"; return; }
+    }
     if (Cloud.blocking) closeDialog();
     // Sign-in problems are explained in Settings, so go there.
     if (Cloud.error && location.hash !== "#settings") { location.hash = "#settings"; return; }
