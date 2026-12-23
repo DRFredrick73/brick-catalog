@@ -7,12 +7,6 @@
   var toastEl = document.getElementById("toast");
 
   var PAGE = 200; // rows drawn at a time in long lists
-  // Layout previews (layout-a.html, -b, -c) set <html data-layout>. The normal app has none.
-  var LAYOUT = document.documentElement.getAttribute("data-layout") || "";
-
-  // layout-d.html: layout A with the totals and bin cards from layout C on top.
-  var OVERVIEW = document.documentElement.hasAttribute("data-overview");
-
   var partsState = { q: "", locationID: "", source: "", shown: PAGE };
   var lookup = null; // set up by newLookup() below
 
@@ -70,7 +64,7 @@
     $all("#tabs a").forEach(function (a) {
       if (a.dataset.view === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
-    if (LAYOUT) drawPreviewChrome();
+    drawSideBins();
     if (hash.indexOf("set-") === 0) return renderSetDetail(hash.slice(4));
     switch (hash) {
       case "sets": return renderSets();
@@ -169,43 +163,27 @@
       '<div class="qty">' + (h.isEstimate ? "~" : "") + num(h.quantity) + "</div></li>";
   }
 
-  function placeFilterOptions(selected) {
-    var opt = function (v, label) { return '<option value="' + v + '"' + (selected === v ? " selected" : "") + ">" + label + "</option>"; };
-    return opt("", "Everywhere") + opt("sets", "Inside complete sets") + opt("none", "No location") +
-      locationOptions(selected, "");
-  }
-
   function renderParts() {
     var all = Store.data.holdings;
     if (!all.length) {
       main.innerHTML = '<div class="empty-state"><h1>No parts yet</h1>' +
         "<p>Add parts one at a time, or add a whole set by its number and get every part at once.</p>" +
         '<p class="bar" style="justify-content:center"><button class="primary" id="add-part">Add a part</button>' +
-        '<a class="btn" href="#sets" style="text-decoration:none">Add a set</a></p>' +
-        (LAYOUT ? '<p><a href="?sample">See this layout with made-up parts</a></p>' : "") + "</div>";
+        '<a class="btn" href="#sets" style="text-decoration:none">Add a set</a></p></div>';
       on($("#add-part"), "click", function () { editHolding(null); });
       return;
     }
-    var listHTML = LAYOUT === "c"
-      ? '<div class="table-wrap"><table class="t"><thead><tr><th></th><th>Part</th><th class="c-color">Color</th>' +
-        '<th>Where they are</th><th class="num">Total</th></tr></thead><tbody id="parts-list"></tbody></table></div>'
-      : '<ul class="' + (LAYOUT === "b" ? "tiles" : "list") + '" id="parts-list"></ul>';
     main.innerHTML =
-      (LAYOUT === "c" || OVERVIEW ? '<div class="stats" id="stats"></div>' : "") +
-      (LAYOUT === "b" || LAYOUT === "c" || OVERVIEW ? '<div class="bin-strip" id="bin-strip"></div>' : "") +
-      '<div class="head-row"><h1 id="parts-title"></h1><button class="primary" id="add-part">' +
-      (LAYOUT ? "+ Add part" : "Add part") + "</button></div>" +
+      '<div class="stats" id="stats"></div><div class="bin-strip" id="bin-strip"></div>' +
+      '<div class="head-row"><h1 id="parts-title"></h1><button class="primary" id="add-part">+ Add part</button></div>' +
       '<div class="bar">' +
       '<label class="grow">Search<input id="q" type="search" placeholder="Name, number, or color" value="' + esc(partsState.q) + '"></label>' +
-      (LAYOUT === "a" || LAYOUT === "b" ? "" :
-        '<label>Where<select id="loc-filter">' + placeFilterOptions(partsState.locationID) + "</select></label>") +
       (partsState.source ? '<button id="clear-source">Only set ' + esc(partsState.source) + " ✕</button>" : "") +
       "</div>" +
-      (LAYOUT === "a" ? (OVERVIEW ? "" : '<div class="chips" id="chips"></div>') + '<div class="parts-split"><div>' : "") +
-      listHTML + '<div id="parts-more"></div>' +
-      (LAYOUT === "a" ? '</div><aside class="dock" id="dock" aria-label="Selected part"></aside></div>' : "");
+      '<div class="parts-split"><div><ul class="list" id="parts-list"></ul><div id="parts-more"></div></div>' +
+      '<aside class="dock" id="dock" aria-label="Selected part"></aside></div>';
     on($("#add-part"), "click", function () { editHolding(null); });
-    $all("#chips, #bin-strip, #stats").forEach(function (box) {
+    $all("#bin-strip, #stats").forEach(function (box) {
       on(box, "click", function (e) {
         var b = e.target.closest("[data-filter]");
         if (!b) return;
@@ -213,7 +191,6 @@
       });
     });
     on($("#q"), "input", function (e) { partsState.q = e.target.value; partsState.shown = PAGE; drawPartsList(); });
-    on($("#loc-filter"), "change", function (e) { partsState.locationID = e.target.value; partsState.shown = PAGE; drawPartsList(); });
     on($("#clear-source"), "click", function () { partsState.source = ""; renderParts(); });
     drawPartsList();
   }
@@ -224,13 +201,12 @@
     var filtering = partsState.q || partsState.locationID || partsState.source;
     $("#parts-title").textContent = num(shown) + (filtering ? " of " + num(totalQty(Store.data.holdings)) : "") + " parts";
     var ul = $("#parts-list");
-    var rowFn = LAYOUT === "b" ? tileRow : LAYOUT === "c" ? tableRow : groupRow;
     ul.innerHTML = list.length
-      ? list.slice(0, partsState.shown).map(rowFn).join("")
-      : LAYOUT === "c" ? '<tr><td colspan="5" class="empty-state">Nothing matches.</td></tr>'
+      ? list.slice(0, partsState.shown).map(groupRow).join("")
       : '<li class="empty-state">Nothing matches.</li>';
     bindRows(ul, openPart);
-    if (LAYOUT) { drawPlaceFilters(); drawDock(); }
+    drawOverview();
+    drawDock();
     var more = $("#parts-more");
     more.innerHTML = list.length > partsState.shown
       ? '<button class="more" id="show-more">Show more (' + num(list.length - partsState.shown) + " left)</button>" : "";
@@ -253,7 +229,7 @@
       '<div class="muted">' + swatch(g.colorRGB) + esc(g.partNumber) + " · " + esc(g.colorName) + "</div>" +
       '<div class="big">' + (g.estimate ? "~" : "") + num(g.total) + (g.total === 1 ? " piece" : " pieces") + "</div>" +
       splitLine(g.holdings) + "</div></div>" +
-      (LAYOUT ? stackedBar(rows) : "") +
+      stackedBar(rows) +
       "<h3 style=\"margin:0\">Where they are</h3>" +
       '<ul class="list" id="part-places">' + rows.map(function (h) {
         var p = Store.placeOf(h);
@@ -261,7 +237,7 @@
         var sub = p.set ? esc(p.set.name) + (loc ? " · kept at " + esc(loc.name) : "") + " (complete set)"
           : (h.source !== "loose" ? "From set " + esc(h.source) : "Loose") + (loc && loc.purpose ? " · " + esc(loc.purpose) : "");
         return '<li class="row place-row" tabindex="0" data-id="' + esc(h.id) + '">' +
-          '<div><div class="name">' + (LAYOUT ? placeDot(h) : "") + esc(placeLabel(h)) + '</div><div class="meta">' + sub + "</div>" +
+          '<div><div class="name">' + placeDot(h) + esc(placeLabel(h)) + '</div><div class="meta">' + sub + "</div>" +
           '<div class="bar-track"><div class="bar-fill" style="width:' + (g.total ? 100 * h.quantity / g.total : 0) + '%"></div></div>' +
           (rows.length > 1 ? '<div class="muted small share">' + percent(h.quantity, g.total) + " of this part</div>" : "") + "</div>" +
           '<div class="qty">' + (h.isEstimate ? "~" : "") + num(h.quantity) + "</div></li>";
@@ -285,7 +261,7 @@
     });
   }
 
-  // ---------- Layout previews ----------
+  // ---------- Overview, side panels ----------
   var BIN_COLORS = ["#0055BF", "#E3000B", "#237841", "#F2A900", "#FE8A18", "#6C3082", "#00A3DA", "#8A6E4B"];
   var SET_COLOR = "#C2410C", NONE_COLOR = "#A0A5A9";
   function binColor(id) {
@@ -306,7 +282,7 @@
 
   // Counts for every place, over the whole collection: bins, inside complete sets, no location.
   function placeCounts() {
-    var c = { "": 0, sets: 0, none: 0 }, setsComplete = 0;
+    var c = { "": 0, sets: 0, none: 0 };
     Store.data.holdings.forEach(function (h) {
       var p = Store.placeOf(h);
       c[""] += h.quantity;
@@ -317,47 +293,25 @@
     return c;
   }
 
-  function drawPlaceFilters() {
-    var c = placeCounts(), cur = partsState.locationID;
+  // Totals and bin cards above the list. Clicking one filters the list; clicking it again shows everything.
+  function drawOverview() {
+    var c = placeCounts(), sets = Store.data.sets;
     var locs = Store.data.locations.slice().sort(byName);
-    var places = [{ id: "", name: "Everything", purpose: "", color: "" },
-      { id: "sets", name: "Inside complete sets", purpose: "", color: SET_COLOR }]
-      .concat(locs.map(function (l) { return { id: l.id, name: l.name, purpose: l.purpose, color: binColor(l.id) }; }))
-      .concat(c.none ? [{ id: "none", name: "No location", purpose: "", color: NONE_COLOR }] : []);
-    var pressed = function (id) { return ' aria-pressed="' + (cur === id) + '"'; };
-    if (LAYOUT === "a" && !OVERVIEW) {
-      $("#chips").innerHTML = places.map(function (p) {
-        return '<button class="chip" data-filter="' + esc(p.id) + '"' + pressed(p.id) + ">" +
-          (p.color ? '<span class="dot" style="background:' + p.color + '"></span>' : "") +
-          esc(p.id === "" ? "Everywhere" : p.name) + ' <span class="n">' + num(c[p.id] || 0) + "</span></button>";
-      }).join("");
-    }
-    if (LAYOUT === "b") {
-      $("#bin-strip").innerHTML = places.map(function (p) {
-        return '<button class="tray" data-filter="' + esc(p.id) + '"' + pressed(p.id) +
-          ' style="--c:' + (p.color || "#2B2118") + '"><span class="studs"></span><b>' + esc(p.name) + "</b>" +
-          '<span class="small">' + (p.purpose ? esc(p.purpose) + " · " : "") + num(c[p.id] || 0) + " pcs</span></button>";
-      }).join("");
-    }
-    if (LAYOUT === "c" || OVERVIEW) {
-      var complete = Store.data.sets.filter(function (s) { return s.status === "complete"; }).length;
-      var inBins = c[""] - c.sets - c.none;
-      $("#stats").innerHTML =
-        stat("Pieces", num(c[""]), num(partGroups().length) + " kinds", "", OVERVIEW ? "" : null) +
-        stat("In bins", num(inBins), num(locs.length) + (locs.length === 1 ? " location" : " locations")) +
-        stat("Inside complete sets", num(c.sets), "stay with their set", "orange", OVERVIEW ? "sets" : null) +
-        stat("Sets", num(Store.data.sets.length), num(complete) + " complete · " + num(Store.data.sets.length - complete) + " parted out");
-      var sel = $("#loc-filter"); if (sel) sel.value = cur;
-      $("#bin-strip").innerHTML = locs.length ? locs.map(function (l) {
-        var n = c[l.id] || 0;
-        return '<button class="bincard" data-filter="' + esc(cur === l.id ? "" : l.id) + '"' + pressed(l.id) + ">" +
-          '<span class="bc-top"><b>' + esc(l.name) + '</b><span class="n">' + num(n) + "</span></span>" +
-          '<span class="small muted">' + esc(l.purpose || "No description yet") + "</span>" +
-          shareBar(n, c[""]) + "</button>";
-      }).join("") : "";
-      if (OVERVIEW && c.none) $("#bin-strip").innerHTML += '<button class="bincard" data-filter="' + (cur === "none" ? "" : "none") + '"' + pressed("none") +
-        '><span class="bc-top"><b>No location</b><span class="n">' + num(c.none) + '</span></span><span class="small muted">Not in a bin yet</span>' + shareBar(c.none, c[""]) + "</button>";
-    }
+    var complete = sets.filter(function (s) { return s.status === "complete"; }).length;
+    $("#stats").innerHTML =
+      stat("Pieces", num(c[""]), num(partGroups().length) + " kinds", "", "") +
+      stat("In bins", num(c[""] - c.sets - c.none), num(locs.length) + (locs.length === 1 ? " location" : " locations")) +
+      stat("Inside complete sets", num(c.sets), "stay with their set", "orange", "sets") +
+      stat("Sets", num(sets.length), num(complete) + " complete · " + num(sets.length - complete) + " parted out");
+    $("#bin-strip").innerHTML = locs.map(function (l) {
+      return binCard(l.id, l.name, l.purpose || "No description yet", c[l.id] || 0, c[""]);
+    }).join("") + (locs.length && c.none ? binCard("none", "No location", "Not in a bin yet", c.none, c[""]) : "");
+  }
+  function binCard(filter, name, purpose, n, total) {
+    var on = partsState.locationID === filter;
+    return '<button class="bincard" data-filter="' + (on ? "" : esc(filter)) + '" aria-pressed="' + on + '">' +
+      '<span class="bc-top"><b>' + esc(name) + '</b><span class="n">' + num(n) + "</span></span>" +
+      '<span class="small muted">' + esc(purpose) + "</span>" + shareBar(n, total) + "</button>";
   }
   // A bin's share of every piece in the collection, as a bar and in words.
   function shareBar(n, total) {
@@ -379,47 +333,9 @@
       '</div><div class="small muted">' + sub + "</div>" + (click ? "</button>" : "</div>");
   }
 
-  // Where-chips with a count each: "Bin B 14", "Set 6209-1 · complete 6".
-  function whereChips(holdings) {
-    var byLabel = {}, order = [];
-    holdings.forEach(function (h) {
-      var p = Store.placeOf(h);
-      var label = p.set ? "Set " + p.set.setNumber + " · complete" : placeLabel(h);
-      if (!byLabel[label]) { byLabel[label] = { qty: 0, set: !!p.set, color: placeColor(h) }; order.push(label); }
-      byLabel[label].qty += h.quantity;
-    });
-    order.sort(function (a, b) { return byLabel[b].qty - byLabel[a].qty; });
-    return order.map(function (l) {
-      return '<span class="wchip' + (byLabel[l].set ? " set" : "") + '">' + esc(l) + " <b>" + num(byLabel[l].qty) + "</b></span>";
-    }).join("");
-  }
-
-  function tileRow(item) {
-    var g = item.group;
-    var tint = /^#?[0-9a-f]{6}$/i.test(g.colorRGB || "") ? "#" + g.colorRGB.replace("#", "") : "#A0A5A9";
-    return '<li class="row tile" tabindex="0" data-id="' + esc(g.key) + '" style="--tint:' + tint + '">' +
-      '<div class="tile-pic">' + img(g.imageURL, "thumb") +
-      '<span class="badge">' + (g.estimate ? "~" : "") + num(item.shown) + "</span></div>" +
-      '<div class="name">' + esc(g.partName) + "</div>" +
-      '<div class="meta"><span>' + swatch(g.colorRGB) + esc(g.partNumber) + " · " + esc(g.colorName) + "</span></div>" +
-      '<div class="meta">' + placeTags(g.holdings) + "</div></li>";
-  }
-
-  function tableRow(item) {
-    var g = item.group;
-    return '<tr class="row" tabindex="0" data-id="' + esc(g.key) + '">' +
-      "<td>" + img(g.imageURL, "thumb") + "</td>" +
-      '<td><div class="name">' + esc(g.partName) + '</div><div class="small muted">' + esc(g.partNumber) + "</div></td>" +
-      '<td class="c-color">' + swatch(g.colorRGB) + esc(g.colorName) + "</td>" +
-      '<td><div class="wchips">' + whereChips(g.holdings) + "</div></td>" +
-      '<td class="num qty">' + (g.estimate ? "~" : "") + num(item.shown) +
-      (item.shown !== g.total ? '<div class="muted small" style="font-weight:400">of ' + num(g.total) + "</div>" : "") +
-      "</td></tr>";
-  }
-
-  // Layout A: the selected part's breakdown stays open beside the list on wide screens.
+  // The selected part's breakdown stays open beside the list on wide screens.
   function useDock() {
-    return LAYOUT === "a" && !!$("#dock") && window.matchMedia("(min-width: 1100px)").matches;
+    return !!$("#dock") && window.matchMedia("(min-width: 1100px)").matches;
   }
   function drawDock() {
     var dock = $("#dock");
@@ -438,30 +354,11 @@
   var resizeT;
   window.addEventListener("resize", function () {
     clearTimeout(resizeT);
-    resizeT = setTimeout(function () { if (LAYOUT === "a") drawDock(); }, 150);
+    resizeT = setTimeout(function () { drawDock(); }, 150);
   });
 
-  // The preview banner (links between layouts) and, in layout A, the bins in the sidebar.
-  function drawPreviewChrome() {
-    var names = { a: "A · Workshop", b: "B · Sorting tray", c: "C · Inventory board", d: "D · A with the overview from C" };
-    var which = OVERVIEW ? "d" : LAYOUT;
-    var embedded = /[?&]compare\b/.test(window.location.search); // inside compare.html, which has its own controls
-    var bar = $("#preview-bar");
-    if (!bar && !embedded) {
-      bar = document.createElement("div");
-      bar.id = "preview-bar";
-      bar.className = "preview-bar";
-      document.body.insertBefore(bar, document.body.firstChild);
-    }
-    var sample = /[?&]sample\b/.test(window.location.search);
-    var link = function (file, label, cur) {
-      return '<a href="' + file + (sample && file.indexOf("layout-") === 0 ? "?sample" : "") + location.hash + '"' + (cur ? ' aria-current="page"' : "") + ">" + label + "</a>";
-    };
-    if (bar) bar.innerHTML = "<span><b>Layout preview " + esc(names[which]) + "</b> · " +
-      (sample ? "made-up parts: your own collection isn't touched." : "your real collection: changes here are saved.") + "</span>" +
-      '<span class="pv-links">' + link("layout-a.html", "A", which === "a") + link("layout-b.html", "B", LAYOUT === "b") +
-      link("layout-c.html", "C", LAYOUT === "c") + link("layout-d.html", "D: A + overview", which === "d") + link("compare.html", "Side by side", false) + link("index.html", "Current app", false) + "</span>";
-    if (LAYOUT !== "a") return;
+  // The bins in the sidebar (hidden on small screens, where the header is on top).
+  function drawSideBins() {
     var side = $("#side-bins");
     if (!side) {
       side = document.createElement("div");

@@ -50,7 +50,7 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
   const says = (page, re) => page.waitForFunction(s => new RegExp(s).test(document.querySelector('#find-status').textContent), re);
 
   async function main() {
-    const page = await open('index.html', { width: 1280, height: 900 }, 'goodkey');
+    const page = await open('index.html', { width: 1000, height: 900 }, 'goodkey');
     await page.click('#add-part');
     check(await page.evaluate(() => document.activeElement.id) === 'find-q', 'search box is ready to type in');
     await page.waitForSelector('#color-grid [data-color="Red"]');
@@ -137,7 +137,7 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
   // Independent pages; main counts searches, so it goes first.
   await main();
   await Promise.all([edges(), noKey(), look('index.html', { width: 390, height: 844 }, 'phone'),
-    look('layout-a.html', wide, 'layout-a'), look('layout-b.html', wide, 'layout-b'), look('layout-c.html', wide, 'layout-c')]);
+    look('index.html', wide, 'wide')]);
   check(errors.length === 0, 'no JS errors ' + JSON.stringify(errors));
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

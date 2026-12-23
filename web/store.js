@@ -9,9 +9,7 @@
 // LegoSet.status and .locationID.
 
 var Store = (function () {
-  // The layout previews can show made-up parts (?sample, from sample.js), kept apart from the real collection.
-  var SAMPLE = /[?&]sample\b/.test(window.location.search);
-  var KEY = SAMPLE ? "brickcatalog.sample.v2" : "brickcatalog.v1";
+  var KEY = "brickcatalog.v1";
   var SETTINGS_KEY = "brickcatalog.settings";
   var listeners = [];
   var data = empty();
@@ -33,7 +31,6 @@ var Store = (function () {
     try {
       var raw = localStorage.getItem(KEY);
       if (raw) data = normalize(JSON.parse(raw));
-      else if (SAMPLE && window.SampleCollection) data = normalize(SampleCollection);
     } catch (e) {
       console.error("Couldn't load saved collection", e);
     }

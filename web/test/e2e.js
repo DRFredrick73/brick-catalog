@@ -7,7 +7,7 @@ const out = process.argv[2] || require('os').tmpdir();
 const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
 (async () => {
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 }, acceptDownloads: true });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
@@ -40,6 +40,9 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   });
   const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!ok) process.exitCode = 1; };
 
+  // Clicks a bin card or total by its name; '' shows everything again.
+  const filter = name => name ? page.click(`#bin-strip .bincard:has-text("${name}"), #stats button:has-text("${name}")`) : page.click('#stats button:has-text("Pieces")');
+  // Most of this runs at 1000px, where a part's places open in a dialog; the docked panel is checked at 1280px below.
   await page.goto(indexURL);
   await page.screenshot({ path: out + '/01-empty.png' });
   check(await page.isVisible('text=No parts yet'), 'empty state');
@@ -114,9 +117,9 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.fill('#q', 'red');
   check((await page.$$('#parts-list .row')).length === 1, 'search by color');
   await page.fill('#q', '');
-  await page.selectOption('#loc-filter', { label: 'Garage shelf' });
+  await filter('Garage shelf');
   check((await page.textContent('#parts-title')) === '18 of 418 parts', 'location filter');
-  await page.selectOption('#loc-filter', '');
+  await filter('');
   await page.screenshot({ path: out + '/04-parts.png' });
 
   // Backup download
@@ -203,9 +206,9 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.selectOption('#po-bin', { label: 'Bin 1' });
   await page.click('#po-ok');
   await page.click('#tabs a[href="#parts"]');
-  await page.selectOption('#loc-filter', { label: 'Bin 1' });
+  await filter('Bin 1');
   check(/^418 of/.test(await page.textContent('#parts-title')), 'set parts moved to Bin 1: ' + await page.textContent('#parts-title'));
-  await page.selectOption('#loc-filter', '');
+  await filter('');
 
   // A set with no spares says so
   await page.click('#tabs a[href="#sets"]');
@@ -249,10 +252,10 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
     'same part in the same bin adds to it: ' + await page.textContent('#toast'));
   await page.click('#p-close');
   // Where filter: inside complete sets / one bin
-  await page.selectOption('#loc-filter', 'sets');
+  await filter('Inside complete sets');
   check((await page.textContent('#parts-list .row .qty')).startsWith('3') && /of 11/.test(await page.textContent('#parts-list .row .qty')),
     'inside-sets filter shows 3 of 11: ' + await page.textContent('#parts-list .row .qty'));
-  await page.selectOption('#loc-filter', ''); await page.fill('#q', '');
+  await filter(''); await page.fill('#q', '');
 
   // Part the set out, then mark it complete again
   await page.click('#tabs a[href="#sets"]'); await page.click('.card:has-text("Small Set")');
@@ -264,16 +267,14 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   check(/3 inside complete sets/.test(await page.textContent('#dialog-body')), 'pieces back inside the set');
   await page.click('#p-close'); await page.fill('#q', '');
 
-  // What goes in a bin: shown on the location and in the Where filter
+  // What goes in a bin: shown on the location and on its card
   await page.click('#tabs a[href="#locations"]');
   await page.click('#loc-list .row:has-text("Bin 1") [data-edit]');
   await page.fill('#l-purpose', 'City pieces'); await page.click('#l-form button[type=submit]');
   check(/City pieces/.test(await page.textContent('#loc-list')), 'bin shows what goes in it');
   check(!(await page.$('#l-theme')), 'no Rebrickable theme on bins');
   await page.click('#tabs a[href="#parts"]');
-  await page.waitForSelector('#loc-filter');
-  const opts = await page.$$eval('#loc-filter option', o => o.map(x => x.textContent));
-  check(opts.includes('Bin 1 · City pieces'), 'Where filter shows it: ' + JSON.stringify(opts));
+  check(/City pieces/.test(await page.textContent('#bin-strip .bincard:has-text("Bin 1")')), 'bin card shows it');
   await page.screenshot({ path: out + '/08-parts-grouped.png' });
 
   // Collections saved before sets had a status still open: a set with parts in a bin counts as parted out
@@ -286,65 +287,32 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   check((await page.textContent('#parts-list .row .qty')) === '5' && /Old bin/.test(await page.textContent('#parts-list .row')) &&
     /In set 2-1/.test(await page.textContent('#parts-list .row')), 'old data shows as one line with both places');
 
-  // Layout previews (layout-a/b/c.html): same collection, different look
-  const layoutURL = k => 'file://' + path.resolve(__dirname, '..', 'layout-' + k + '.html');
-  for (const k of ['a', 'b', 'c', 'd']) {
-    await page.goto(layoutURL(k) + '#parts');
-    await page.waitForSelector('#parts-list .row');
-    check(/Layout preview/.test(await page.textContent('#preview-bar')), k + ': preview banner');
-    check((await page.$$('#parts-list .row')).length === 1 && /5/.test(await page.textContent('#parts-list .row')), k + ': part with its total');
-    if (k === 'a') {
-      check(/Old bin/.test(await page.textContent('#side-bins')), 'a: bins in the sidebar');
-      check(await page.isVisible('#dock #part-places'), 'a: breakdown docked beside the list');
-      check((await page.$$('#dock #part-places .row')).length === 2, 'a: dock lists both places');
-      await page.click('#chips [data-filter="sets"]');
-      check((await page.textContent('#parts-title')) === '3 of 5 parts', 'a: chip filters to complete sets');
-      await page.click('#chips [data-filter=""]');
-    }
-    if (k === 'd') {
-      check(await page.isVisible('#dock #part-places') && /Old bin/.test(await page.textContent('#side-bins')), 'd: side panels from A');
-      check(/Pieces\s*5/.test(await page.textContent('#stats')) && /Old bin\s*2/.test(await page.textContent('#bin-strip')) && !(await page.$('#chips')), 'd: overview from C, no chips');
-      check(/40% of all pieces/.test(await page.textContent('#bin-strip .bincard')) && await page.$eval('#bin-strip .fill span', e => e.style.width) === '40%',
-        'd: bin card shows its share of the whole collection (2 of 5)');
-      check((await page.$$eval('#dock .share', e => e.map(x => x.textContent))).join() === '60% of this part,40% of this part', 'd: a part\'s places show their share of that part');
-      check(await page.evaluate(() => [percent(0, 5), percent(1, 900), percent(899, 900), percent(5, 5), percent(0, 0)].join()) === '0%,under 1%,99%,100%,0%', 'percents never round to nothing or everything');
-      await page.click('#stats [data-filter="sets"]');
-      check((await page.textContent('#parts-title')) === '3 of 5 parts', 'd: total filters to complete sets');
-      await page.click('#stats [aria-pressed="true"]');
-      check((await page.textContent('#parts-title')) === '5 parts', 'd: clicking it again shows everything');
-      await page.click('#bin-strip .bincard');
-      check((await page.textContent('#parts-title')) === '2 of 5 parts', 'd: bin card filters');
-      await page.click('#stats [data-filter=""]');
-      check((await page.textContent('#parts-title')) === '5 parts', 'd: Pieces shows everything');
-    }
-    if (k === 'b') {
-      check((await page.$$('#bin-strip .tray')).length >= 3, 'b: bins shown as trays');
-      await page.click('#bin-strip [data-filter="sets"]');
-      check((await page.textContent('#parts-title')) === '3 of 5 parts', 'b: tray filters');
-      await page.click('#bin-strip [data-filter=""]');
-      await page.click('#parts-list .row');
-      check(await page.isVisible('dialog #part-places'), 'b: tile opens the breakdown');
-      await page.click('#p-close');
-    }
-    if (k === 'c') {
-      check(/Inside complete sets\s*3/.test(await page.textContent('#stats')), 'c: totals strip');
-      check(/Set 2-1 · complete 3/.test(await page.textContent('#parts-list')), 'c: where-chips with counts');
-      await page.click('#bin-strip .bincard');
-      check((await page.textContent('#parts-title')) === '2 of 5 parts', 'c: bin card filters');
-      await page.click('#parts-list .row');
-      check(await page.isVisible('dialog #part-places'), 'c: row opens the breakdown');
-      await page.click('#p-close');
-    }
-    await page.click('#tabs a[href="#sets"]');
-    check(!!(await page.waitForSelector('text=2 sets in the collection', { timeout: 5000 }).catch(() => null)), k + ': sets screen works');
-    await page.screenshot({ path: out + '/09-layout-' + k + '.png' });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.click('#tabs a[href="#parts"]');
-    check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), k + ': no horizontal overflow at 390px');
-    await page.setViewportSize({ width: 1280, height: 900 });
-  }
-  await page.goto(indexURL + '#parts');
-  await page.waitForSelector('#parts-list .row');
+  // Wide screen: overview on top, bins in the sidebar, the selected part docked beside the list
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForSelector('#dock #part-places');
+  check((await page.$$('#dock #part-places .row')).length === 2 && /Old bin/.test(await page.textContent('#side-bins')), 'side panels: bins, and both places of the part');
+  check(/Pieces\s*5/.test(await page.textContent('#stats')) && /Old bin\s*2/.test(await page.textContent('#bin-strip')), 'overview: totals and bin cards');
+  check(/40% of all pieces/.test(await page.textContent('#bin-strip .bincard')) && await page.$eval('#bin-strip .fill span', e => e.style.width) === '40%',
+    'bin card shows its share of the whole collection (2 of 5)');
+  check((await page.$$eval('#dock .share', e => e.map(x => x.textContent))).join() === '60% of this part,40% of this part', 'a part\'s places show their share of that part');
+  check(await page.evaluate(() => [percent(0, 5), percent(1, 900), percent(899, 900), percent(5, 5), percent(0, 0)].join()) === '0%,under 1%,99%,100%,0%', 'percents never round to nothing or everything');
+  await page.click('#stats [data-filter="sets"]');
+  check((await page.textContent('#parts-title')) === '3 of 5 parts', 'total filters to complete sets');
+  await page.click('#stats [aria-pressed="true"]');
+  check((await page.textContent('#parts-title')) === '5 parts', 'clicking it again shows everything');
+  await page.click('#side-bins a:has-text("Old bin")');
+  check((await page.textContent('#parts-title')) === '2 of 5 parts' && await page.getAttribute('#bin-strip .bincard', 'aria-pressed') === 'true', 'sidebar bin filters, and its card is marked');
+  await filter('');
+  await page.screenshot({ path: out + '/09-wide.png' });
+
+  // Two tabs: a part added in one shows in the other, and saving there doesn't undo it
+  const tab = await ctx.newPage();
+  await tab.goto(indexURL);
+  await tab.evaluate(() => { Store.addLoose({ partNumber: '3023', partName: 'Plate', quantity: 2 }); });
+  await page.waitForFunction(() => document.querySelector('#parts-title').textContent === '7 parts');
+  await page.evaluate(() => { Store.addLoose({ partNumber: '3020', partName: 'Plate 2', quantity: 3 }); });
+  check(await page.evaluate(() => JSON.parse(localStorage.getItem('brickcatalog.v1')).holdings.length) === 4, 'nothing lost when two tabs save');
+  await tab.close();
 
   // Narrow screen
   await page.setViewportSize({ width: 390, height: 844 });
