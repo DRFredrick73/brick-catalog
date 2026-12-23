@@ -1,54 +1,13 @@
 // Sharing: sign-in, sync between two people, and the access rules, against Firebase's local emulators.
 // Needs Java 21 and the playwright package (firebase-tools 15 and later want Java 25). Run from the repository's folder:
-//   NODE_PATH=$(npm root -g) npx firebase-tools@14 emulators:exec --project demo-brick --only auth,firestore "node web/test/cloud.js <screenshot folder>"
-const { chromium } = require('playwright');
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
+//   NODE_PATH=$(npm root -g) npx firebase-tools@14 emulators:exec --project demo-brick --only auth,firestore "node web/test/cloud.js <screenshot folder> && node web/test/collections.js <screenshot folder>"
+const { setUp, signIn, state, saved, qty, until, check, setRules, newRules } = require('./cloud-helpers');
 const out = process.argv[2] || require('os').tmpdir();
-const root = path.resolve(__dirname, '..');
 const DAN = 'your.address@gmail.com', BROTHER = 'brother.address@gmail.com', STRANGER = 'stranger@gmail.com';
-const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!ok) process.exitCode = 1; };
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-const config = `var FIREBASE_CONFIG = { apiKey: "fake", authDomain: "localhost", projectId: "demo-brick" };
-window.FIREBASE_TEST = function (auth, db) {
-  auth.useEmulator("http://127.0.0.1:9099", { disableWarnings: true }); db.useEmulator("127.0.0.1", 8085);
-};`;
-const server = http.createServer((req, res) => {
-  const f = req.url.split(/[?#]/)[0].replace(/^\/$/, '/index.html');
-  if (f === '/firebase-config.js') { res.setHeader('Content-Type', types['.js']); return res.end(config); }
-  const p = path.join(root, f);
-  if (!p.startsWith(root) || !fs.existsSync(p)) { res.statusCode = 404; return res.end(); }
-  res.setHeader('Content-Type', types[path.extname(p)] || 'text/plain');
-  res.end(fs.readFileSync(p));
-});
 
 (async () => {
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const url = `http://localhost:${server.address().port}/`;
-  const browser = await chromium.launch();
-  const errors = [];
-  // Each person on their own computer. own: a collection already in that browser.
-  const computer = async own => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    await ctx.route(/fonts\.g/, r => r.abort());
-    const page = await ctx.newPage();
-    page.on('pageerror', e => errors.push(e.message));
-    if (own) await page.addInitScript(d => {
-      if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); localStorage.setItem('brickcatalog.v1', d); }
-    }, JSON.stringify(own));
-    await page.goto(url);
-    await page.waitForFunction(() => window.firebase && firebase.apps.length && Cloud.state === 'signedOut');
-    return page;
-  };
-  const signIn = (page, email) => page.evaluate(email => firebase.auth().signInWithCredential(
-    firebase.auth.GoogleAuthProvider.credential(JSON.stringify({ sub: email, email, email_verified: true }))).then(() => {}, e => e.message), email);
-  const state = (page, s) => page.waitForFunction(s => Cloud.state === s, s);
-  const saved = page => page.waitForFunction(() => Cloud.state === 'ready' && Cloud.sync === 'saved');
-  const qty = (page, part) => page.evaluate(p => Store.data.holdings.filter(h => h.partNumber === p).reduce((s, h) => s + h.quantity, 0), part);
-  const until = (page, part, n) => page.waitForFunction(([p, n]) => Store.data.holdings.filter(h => h.partNumber === p).reduce((s, h) => s + h.quantity, 0) === n, [part, n], { timeout: 15000 })
-    .then(() => true, () => false);
-
+  await setRules(newRules);
+  const { url, errors, computer, done } = await setUp();
   const own = {
     version: 1, locations: [{ id: 'L1', name: 'Bin A' }], sets: [{ id: 'S1', setNumber: '1-1', name: 'Castle', copies: 1, status: 'complete' }],
     holdings: [{ id: 'H1', partNumber: '3001', partName: 'Brick 2 x 4', colorID: 5, colorName: 'Red', quantity: 10, source: 'loose', locationID: 'L1', addedAt: '2026-01-01' },
@@ -133,6 +92,25 @@ const server = http.createServer((req, res) => {
   });
   check(drops === 0 && await until(bro, 'q', 60), 'quick adds never jump back (' + drops + ')');
 
+  // Reloading right after saves, before or after the answer: each counts once
+  let want = 100;
+  await dan.evaluate(() => { Store.addLoose({ partNumber: 'r', partName: 'Reload', quantity: 100 }); }); await until(bro, 'r', 100);
+  for (let i = 0; i < 12; i++) {
+    await dan.evaluate(() => { Store.addLoose({ partNumber: 'r', partName: 'Reload', quantity: 1 }); });
+    want++;
+    if (i % 2) await until(bro, 'r', want); else await dan.waitForTimeout(20 + i * 3);
+    await dan.reload(); await saved(dan);
+  }
+  await dan.waitForTimeout(300);
+  check(await until(dan, 'r', want) && await until(bro, 'r', want), 'reloading right after a save: every save counts exactly once');
+
+  // Taking the same pieces out at once goes below zero between them; counting on from there is right
+  await Promise.all([dan, bro].map(p => p.evaluate(() => { const h = Store.data.holdings.find(h => h.partNumber === 'r'); Store.updateHolding(h.id, { quantity: h.quantity - 80 }); })));
+  check(await until(dan, 'r', 0) && await until(bro, 'r', 0), 'both taking out the same pieces: shows none, not less');
+  await saved(dan); await saved(bro);
+  await dan.evaluate(() => { Store.addLoose({ partNumber: 'r', partName: 'Reload', quantity: 7 }); });
+  check(await until(bro, 'r', 7) && await until(dan, 'r', 7), 'and adding 7 then makes 7');
+
   // One person's edit form is open while the other adds
   await dan.click('#parts-list .row:has-text("Brick 2 x 4")'); await dan.click('#dock #part-places .row');
   await dan.fill('#f-notes', 'sorted'); await dan.fill('#f-qty', '1110');
@@ -203,5 +181,5 @@ const server = http.createServer((req, res) => {
   check(!await dan.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'fits a phone');
   await dan.screenshot({ path: out + '/cloud-narrow.png' });
   check(!errors.length, 'no JS errors ' + JSON.stringify(errors));
-  await browser.close(); server.close();
+  await done();
 })().catch(e => { console.error(e); process.exit(1); });

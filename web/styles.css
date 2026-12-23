@@ -277,3 +277,14 @@ button.stat[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 
 .account.saved::before { background: #4CC38A; }
 .account.saving::before { background: #7EA6FF; }
 .account.offline::before { background: #FF9A5C; }
+
+/* Which online collection is open (only shown when there's more than one) */
+.switcher { color: #8B93A1; font-size: 12px; padding: 0 6px; }
+.switcher[hidden] { display: none; }
+.switcher select { background: #23262D; color: #fff; border-color: #3A3F49; font-size: 15px; }
+.people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.people li { display: flex; justify-content: space-between; align-items: center; gap: 10px; overflow-wrap: anywhere; min-height: 44px; }
+#collections .row { cursor: default; grid-template-columns: minmax(0, 1fr) auto; }
+#collections .row .bar { margin: 0; justify-content: flex-end; }
+#collections { margin-bottom: 18px; }
+@media (max-width: 700px) { #collections .row { grid-template-columns: 1fr; } #collections .row .bar { justify-content: flex-start; } }

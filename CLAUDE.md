@@ -26,7 +26,9 @@ Milestones are listed in README.md.
 - Adding loose parts to a bin that already has that part and color adds to that entry (`Store.addLoose`).
 
 ## Sharing (Google sign-in, Firebase)
-- `web/cloud.js` syncs the collection through Firestore for two people, each with their own Gmail. The project is set in `web/firebase-config.js` (`null` turns sharing off).
+- `web/cloud.js` syncs through Firestore. The project is set in `web/firebase-config.js` (`null` turns sharing off).
+- There can be several collections, each with a name, an owner and members (Gmail addresses); only members can open it. The first one (`main`) is open to everyone who can sign in until someone sets its members in the app. Before adding anyone else to the list in the rules, make sure that has been done.
+- Who can sign in at all is the list in the Firebase rules (two people for now). Each person's Rebrickable key is in `users/<uid>`, readable only by them.
 - The repository is public: never commit the real addresses or any collection data. The real rules are in the Firebase console; `firestore.rules` is the copy with placeholders. A change to the rules has to be pasted into the console by the owner.
 - Records are packed into 64 documents (the free plan counts document reads), and saves send only changed fields. Read the notes at the top of `cloud.js` before changing how it stores things, because real data depends on it.
 - `Store.normalize` also runs on shared data, so new record fields need a default there. Someone may still have the older version open.
@@ -35,9 +37,9 @@ Milestones are listed in README.md.
 - Run the end-to-end test: `NODE_PATH=$(npm root -g) node web/test/e2e.js <screenshot folder>`. Every line must be `ok:`.
   Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?". All are independent, so run them at the same time.
   It mocks Rebrickable (the API host isn't reachable from cloud sessions), so real API behavior is confirmed by the owner.
-- After changing `store.js`, `cloud.js` or `firestore.rules`, also run `web/test/cloud.js` (the command is at the top of the file). It uses Firebase's local emulators, so real Google sign-in is confirmed by the owner.
+- After changing `store.js`, `cloud.js` or `firestore.rules`, also run `web/test/cloud.js` and `web/test/collections.js` (the command is at the top of `cloud.js`). They use Firebase's local emulators, so real Google sign-in is confirmed by the owner.
 - After pushing, check the publish run (`gh run list -R DRFredrick73/brick-catalog -L 1`) and that the site loads.
 - Keep saved data loading: don't rename localStorage keys (`brickcatalog.v1`, `brickcatalog.settings`) or record fields without converting old data in `Store.normalize`.
 
 ## Rebrickable
-API v3, key from the owner (stored only in the browser, never in the repo or backups). About one request a second; the client retries on 429.
+API v3, each person's own key (saved to their sign-in, or in the browser when signed out; never in the repo or backups). About one request a second; the client retries on 429.

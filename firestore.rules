@@ -1,16 +1,55 @@
-// The rules for the shared collection. The real ones are in the Firebase console
-// (Firestore > Rules), with the two real addresses. This repository is public, so
-// never put the real addresses here. web/test/cloud.js tests these rules.
+// Who can see what. The real rules are in the Firebase console (Firestore Database > Rules),
+// with the real addresses in the first list. This repository is public, so never put real
+// addresses here. web/test/cloud.js tests these rules.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /catalog/{document=**} {
-      allow read, write: if request.auth != null
+
+    // The people who can use the app at all.
+    function person() {
+      return request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.email in [
           'your.address@gmail.com',
           'brother.address@gmail.com'
         ];
+    }
+    function me() { return request.auth.token.email; }
+
+    // Each person's own things (their Rebrickable key): only for them.
+    match /users/{uid} {
+      allow read, write: if person() && request.auth.uid == uid;
+    }
+
+    // Collections. Each has a name, an owner and its members, and only members can open it.
+    // The first one, "main", is older than member lists: until someone sets its
+    // members in the app, everyone in the list above can open it.
+    function path(id) { return /databases/$(database)/documents/catalog/$(id); }
+    function member(id) {
+      return (id == 'main' && !exists(path(id))) || me() in get(path(id)).data.members;
+    }
+    function valid(c) {
+      return c.keys().hasOnly(['name', 'owner', 'members'])
+        && c.name is string && c.name.size() > 0 && c.name.size() <= 60
+        && c.members is list && c.members.size() <= 20 && c.owner in c.members;
+    }
+    // The only change someone who isn't the owner can make: taking themselves off.
+    function leaving() {
+      return me() in resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && request.resource.data.members == resource.data.members.removeAll([me()]);
+    }
+    match /catalog/{id} {
+      allow get: if person() && ((id == 'main' && resource == null) || me() in resource.data.members);
+      allow list: if person() && me() in resource.data.members;
+      allow create: if person() && valid(request.resource.data) && request.resource.data.owner == me();
+      allow update: if person() && valid(request.resource.data)
+        && request.resource.data.owner == resource.data.owner
+        && (resource.data.owner == me() || leaving());
+      allow delete: if person() && resource.data.owner == me() && id != 'main';
+      match /shards/{shard} {
+        allow read, write: if person() && member(id);
+      }
     }
   }
 }
