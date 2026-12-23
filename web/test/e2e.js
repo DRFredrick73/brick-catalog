@@ -304,6 +304,10 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
     if (k === 'd') {
       check(await page.isVisible('#dock #part-places') && /Old bin/.test(await page.textContent('#side-bins')), 'd: side panels from A');
       check(/Pieces\s*5/.test(await page.textContent('#stats')) && /Old bin\s*2/.test(await page.textContent('#bin-strip')) && !(await page.$('#chips')), 'd: overview from C, no chips');
+      check(/40% of all pieces/.test(await page.textContent('#bin-strip .bincard')) && await page.$eval('#bin-strip .fill span', e => e.style.width) === '40%',
+        'd: bin card shows its share of the whole collection (2 of 5)');
+      check((await page.$$eval('#dock .share', e => e.map(x => x.textContent))).join() === '60% of this part,40% of this part', 'd: a part\'s places show their share of that part');
+      check(await page.evaluate(() => [percent(0, 5), percent(1, 900), percent(899, 900), percent(5, 5), percent(0, 0)].join()) === '0%,under 1%,99%,100%,0%', 'percents never round to nothing or everything');
       await page.click('#stats [data-filter="sets"]');
       check((await page.textContent('#parts-title')) === '3 of 5 parts', 'd: total filters to complete sets');
       await page.click('#stats [aria-pressed="true"]');

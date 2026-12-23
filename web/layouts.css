@@ -265,3 +265,4 @@
 [data-overview] button.stat { display: grid; align-content: start; justify-items: start; text-align: left; font-family: inherit; font-size: inherit; font-weight: 400; line-height: inherit; }
 [data-overview] button.stat[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
 [data-overview] .stat .value { font-weight: 700; }
+[data-overview] .bincard { align-content: start; }

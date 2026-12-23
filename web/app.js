@@ -247,7 +247,6 @@
 
   function partDetailHTML(g, docked) {
     var rows = g.holdings.slice().sort(function (a, b) { return b.quantity - a.quantity; });
-    var biggest = Math.max.apply(null, rows.map(function (h) { return h.quantity; }).concat([1]));
     return '<div class="part-head">' +
       img(g.imageURL, "thumb big-thumb") +
       "<div><h2 style=\"margin:0\">" + esc(g.partName) + "</h2>" +
@@ -263,7 +262,8 @@
           : (h.source !== "loose" ? "From set " + esc(h.source) : "Loose") + (loc && loc.purpose ? " · " + esc(loc.purpose) : "");
         return '<li class="row place-row" tabindex="0" data-id="' + esc(h.id) + '">' +
           '<div><div class="name">' + (LAYOUT ? placeDot(h) : "") + esc(placeLabel(h)) + '</div><div class="meta">' + sub + "</div>" +
-          '<div class="bar-track"><div class="bar-fill" style="width:' + Math.max(3, Math.round(100 * h.quantity / biggest)) + '%"></div></div></div>' +
+          '<div class="bar-track"><div class="bar-fill" style="width:' + (g.total ? 100 * h.quantity / g.total : 0) + '%"></div></div>' +
+          (rows.length > 1 ? '<div class="muted small share">' + percent(h.quantity, g.total) + " of this part</div>" : "") + "</div>" +
           '<div class="qty">' + (h.isEstimate ? "~" : "") + num(h.quantity) + "</div></li>";
       }).join("") + "</ul>" +
       '<p class="muted small" style="margin:0">Click a place to change its count, move it, or add notes.</p>' +
@@ -340,7 +340,6 @@
       }).join("");
     }
     if (LAYOUT === "c" || OVERVIEW) {
-      var biggest = Math.max.apply(null, locs.map(function (l) { return c[l.id] || 0; }).concat([1]));
       var complete = Store.data.sets.filter(function (s) { return s.status === "complete"; }).length;
       var inBins = c[""] - c.sets - c.none;
       $("#stats").innerHTML =
@@ -354,11 +353,23 @@
         return '<button class="bincard" data-filter="' + esc(cur === l.id ? "" : l.id) + '"' + pressed(l.id) + ">" +
           '<span class="bc-top"><b>' + esc(l.name) + '</b><span class="n">' + num(n) + "</span></span>" +
           '<span class="small muted">' + esc(l.purpose || "No description yet") + "</span>" +
-          '<span class="fill"><span style="width:' + Math.max(n ? 3 : 0, Math.round(100 * n / biggest)) + '%"></span></span></button>';
+          shareBar(n, c[""]) + "</button>";
       }).join("") : "";
       if (OVERVIEW && c.none) $("#bin-strip").innerHTML += '<button class="bincard" data-filter="' + (cur === "none" ? "" : "none") + '"' + pressed("none") +
-        '><span class="bc-top"><b>No location</b><span class="n">' + num(c.none) + '</span></span><span class="small muted">Not in a bin yet</span></button>';
+        '><span class="bc-top"><b>No location</b><span class="n">' + num(c.none) + '</span></span><span class="small muted">Not in a bin yet</span>' + shareBar(c.none, c[""]) + "</button>";
     }
+  }
+  // A bin's share of every piece in the collection, as a bar and in words.
+  function shareBar(n, total) {
+    return '<span class="fill"><span style="width:' + (total ? 100 * n / total : 0) + '%"></span></span>' +
+      '<span class="small muted share">' + percent(n, total) + " of all pieces</span>";
+  }
+  // Whole percents, but never 0% for something or 100% for less than everything.
+  function percent(n, total) {
+    if (!n || !total) return "0%";
+    if (n === total) return "100%";
+    var p = Math.round(100 * n / total);
+    return p < 1 ? "under 1%" : Math.min(p, 99) + "%";
   }
   // filter: what clicking it shows in the list, or null for a plain total.
   function stat(label, value, sub, cls, filter) {
