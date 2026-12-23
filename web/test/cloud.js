@@ -166,6 +166,24 @@ const DAN = 'your.address@gmail.com', BROTHER = 'brother.address@gmail.com', STR
   const docs = await bro.evaluate(() => firebase.firestore().collection('catalog').doc('main').collection('shards').get().then(s => [s.size, Math.max(...s.docs.map(d => JSON.stringify(d.data()).length))]));
   check(docs[0] <= 64 && docs[1] < 200000, 'stored in ' + docs[0] + ' documents, the biggest ' + Math.round(docs[1] / 1000) + ' KB');
 
+  // A set in pieces: both log the same part at the same moment, and nothing counts twice
+  await dan.evaluate(() => { window.pieced = Store.importSet({ setNumber: '5-1', name: 'Mixed in' }, [{ partNumber: 'm1', partName: 'M', colorID: 1, colorName: 'Blue', quantity: 10 }], false, { status: 'parted' }).set.id; });
+  await bro.waitForFunction(() => Store.data.sets.some(s => s.setNumber === '5-1'));
+  const m1 = page => page.waitForFunction(() => {
+    const s = Store.data.sets.find(s => s.setNumber === '5-1'), r = Store.setSummary(s.id);
+    return [r.found, r.missing, r.lost, Store.entries().filter(h => h.partNumber === 'm1').reduce((a, h) => a + h.quantity, 0)].join() === window.want;
+  }).then(() => true, () => false);
+  const expect = async want => { for (const p of [dan, bro]) await p.evaluate(w => { window.want = w; }, want); return await m1(dan) && await m1(bro); };
+  check(await expect('0,10,0,10'), 'a set in pieces arrives with its parts list');
+  const logged = (page, n) => page.evaluate(n => { Store.addLoose({ partNumber: 'm1', partName: 'M', colorID: 1, colorName: 'Blue', quantity: n, locationID: 'L1' }); }, n);
+  await Promise.all([logged(dan, 3), logged(bro, 4)]);
+  check(await expect('7,3,0,10'), 'both log found pieces at once: all count, the total stays');
+  await Promise.all([dan, bro].map(p => p.evaluate(() => Store.markGone([{ setID: Store.data.sets.find(s => s.setNumber === '5-1').id, key: 'm1|1', count: 1 }]))));
+  check(await expect('7,1,2,8'), 'both report a lost piece at once: both count');
+  await bro.evaluate(() => { Store.deleteSet(Store.data.sets.find(s => s.setNumber === '5-1').id, false); });
+  await dan.waitForFunction(() => !Store.data.needs.length);
+  check(await qty(dan, 'm1') === 7, 'deleted: its parts list goes too, and found pieces stay');
+
   // Restore replaces it for everyone
   await dan.evaluate(d => Store.importJSON(d), JSON.stringify(own));
   await bro.waitForFunction(() => Store.data.holdings.length === 2);

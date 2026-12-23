@@ -238,7 +238,7 @@ dialog { border-radius: 14px; }
 }
 
 /* Totals and bin cards above the parts list */
-.stats { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin-bottom: 14px; }
+.stats { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); margin-bottom: 14px; }
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
 .stat .label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .stat .value { font: 800 30px var(--head); font-variant-numeric: tabular-nums; line-height: 1.2; }
@@ -292,3 +292,14 @@ button.stat[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 
 #collections .row .bar { margin: 0; justify-content: flex-end; }
 #collections { margin-bottom: 18px; }
 @media (max-width: 700px) { #collections .row { grid-template-columns: 1fr; } #collections .row .bar { justify-content: flex-start; } }
+
+/* Sets in pieces */
+.order-row { grid-template-columns: 28px 1fr auto; cursor: default; }
+.order-n { font: 700 18px var(--head); text-align: center; color: var(--muted); }
+ol.list { padding: 0; margin: 0; list-style: none; }
+.tag.hint { border-color: var(--orange); color: var(--orange); }
+.choices { display: grid; gap: 10px; }
+.choices button { display: grid; gap: 2px; justify-items: start; text-align: left; height: auto; padding: 12px 14px; }
+.choices button span { font-weight: 400; }
+.plain-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.plain-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; }

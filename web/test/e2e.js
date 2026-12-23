@@ -99,7 +99,7 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.screenshot({ path: out + '/02-lookup.png' });
   await page.click('#add-set');
   await page.waitForSelector('.detail');
-  check(/Parts from this set \(9\)/.test(await page.textContent('main')) && /Parted out/.test(await page.textContent('.status-box')), 'set detail: 9 parts, parted out');
+  check(/All 9 pieces located/.test(await page.textContent('.status-box')) && /In pieces/.test(await page.textContent('.status-box')), 'set detail: 9 pieces, in pieces, all in the bin');
   await page.screenshot({ path: out + '/03-detail.png', fullPage: true });
 
   // Second copy
@@ -108,7 +108,7 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.waitForSelector('#add-set');
   check(/Add another copy/.test(await page.textContent('#add-set')) && (await page.inputValue('#bin')) !== '', 'offers another copy, into a bin');
   await page.click('#add-set'); await page.waitForSelector('.detail');
-  check(/Parts from this set \(18\)/.test(await page.textContent('main')), 'second copy doubles parts');
+  check(/All 18 pieces located/.test(await page.textContent('.status-box')), 'second copy doubles parts');
   check((await page.textContent('.stepper strong')) === '2', 'copies = 2');
 
   // Parts list
@@ -202,12 +202,13 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
 
   // Move a whole set's parts to a location
   await page.click('#tabs a[href="#sets"]'); await page.click('.card');
+  await page.click('#rebuild'); await page.fill('#n-copies', '2'); await page.click('#rb-ok');
   await page.click('#part-out');
-  await page.selectOption('#po-bin', { label: 'Bin 1' });
+  await page.fill('#n-copies', '2'); await page.selectOption('#po-bin', { label: 'Bin 1' });
   await page.click('#po-ok');
   await page.click('#tabs a[href="#parts"]');
   await filter('Bin 1');
-  check(/^418 of/.test(await page.textContent('#parts-title')), 'set parts moved to Bin 1: ' + await page.textContent('#parts-title'));
+  check(/^418 of/.test(await page.textContent('#parts-title')), 'set rebuilt, then taken apart into Bin 1: ' + await page.textContent('#parts-title'));
   await filter('');
 
   // A set with no spares says so
@@ -234,7 +235,7 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.screenshot({ path: out + '/07-breakdown.png' });
   // A piece inside a complete set can't be moved to a bin from here
   await page.click('#part-places .row:has-text("In set 40866-1")');
-  check(!(await page.$('#f-loc')) && /part the set out/.test(await page.textContent('#dialog-body')), 'set pieces point to the set page to move them');
+  check(!(await page.$('#f-loc')) && /take the set apart/.test(await page.textContent('#dialog-body')), 'set pieces point to the set page to move them');
   await page.click('#f-cancel');
   check(await page.isVisible('#part-places'), 'cancel goes back to the breakdown');
   // Add more of the same part to Bin 1, then more again: the second time adds to the first
@@ -260,7 +261,7 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   // Part the set out, then mark it complete again
   await page.click('#tabs a[href="#sets"]'); await page.click('.card:has-text("Small Set")');
   await page.click('#part-out'); await page.selectOption('#po-bin', { label: 'Bin 1' }); await page.click('#po-ok');
-  check(/Parted out/.test(await page.textContent('.status-box')) && /in Bin 1/.test(await page.textContent('.status-box')), 'set parted out into Bin 1');
+  check(/In pieces/.test(await page.textContent('.status-box')) && /Bin 1 3/.test(await page.textContent('#set-located')), 'set taken apart into Bin 1');
   await page.click('#rebuild'); await page.click('#rb-ok');
   check(/Complete/.test(await page.textContent('.status-box')), 'set complete again');
   await page.click('#tabs a[href="#parts"]'); await page.fill('#q', 'groove'); await page.click('#parts-list .row');

@@ -38,7 +38,7 @@
       ? '<span class="swatch" style="background:#' + esc(rgb.replace("#", "")) + '"></span>' : "";
   }
   function locationOptions(selectedID, extra) {
-    var opts = extra != null ? extra : '<option value="">No location</option>';
+    var opts = extra != null ? extra : '<option value="">No bin yet</option>';
     return opts + Store.data.locations.slice().sort(byName).map(function (l) {
       return '<option value="' + esc(l.id) + '"' + (l.id === selectedID ? " selected" : "") + ">" + esc(l.name) +
         (l.purpose ? " · " + esc(l.purpose) : "") + "</option>";
@@ -79,19 +79,22 @@
   window.addEventListener("hashchange", function () { route(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
 
   // ---------- Where pieces are ----------
-  // A short name for where an entry's pieces are: a location, or inside a complete set.
+  // A short name for where an entry's pieces are: a location, inside a complete set, or not located.
   function placeLabel(h) {
     var p = Store.placeOf(h);
+    if (p.unlocated) return "Not located";
     if (p.set) return "In set " + p.set.setNumber;
     var loc = Store.location(p.locationID);
-    return loc ? loc.name : "No location";
+    return loc ? loc.name : "No bin yet";
   }
-  // Does an entry match the Location filter? "" all, "none", "sets" (inside complete sets), or a location id.
+  // Does an entry match the Location filter? "" all, "none", "sets" (inside complete sets),
+  // "unlocated" (owned, but nobody knows where), or a location id.
   function matchesPlace(h, filter) {
     if (!filter) return true;
     var p = Store.placeOf(h);
     if (filter === "sets") return !!p.set;
-    if (filter === "none") return !p.set && !p.locationID;
+    if (filter === "unlocated") return !!p.unlocated;
+    if (filter === "none") return !p.set && !p.locationID && !p.unlocated;
     return p.locationID === filter;
   }
 
@@ -99,7 +102,7 @@
   // One group per part and color, holding every entry for it (each bin, each set).
   function partGroups() {
     var byKey = {}, list = [];
-    Store.data.holdings.forEach(function (h) {
+    Store.entries().forEach(function (h) {
       var k = Store.groupKey(h);
       var g = byKey[k];
       if (!g) {
@@ -166,8 +169,7 @@
   }
 
   function renderParts() {
-    var all = Store.data.holdings;
-    if (!all.length) {
+    if (!Store.entries().length) {
       main.innerHTML = '<div class="empty-state"><h1>No parts yet</h1>' +
         "<p>Add parts one at a time, or add a whole set by its number and get every part at once.</p>" +
         '<p class="bar" style="justify-content:center"><button class="primary" id="add-part">Add a part</button>' +
@@ -201,7 +203,7 @@
     var list = filteredGroups();
     var shown = list.reduce(function (s, x) { return s + x.shown; }, 0);
     var filtering = partsState.q || partsState.locationID || partsState.source;
-    $("#parts-title").textContent = num(shown) + (filtering ? " of " + num(totalQty(Store.data.holdings)) : "") + " parts";
+    $("#parts-title").textContent = num(shown) + (filtering ? " of " + num(totalQty(Store.entries())) : "") + " parts";
     var ul = $("#parts-list");
     ul.innerHTML = list.length
       ? list.slice(0, partsState.shown).map(groupRow).join("")
@@ -236,15 +238,17 @@
       '<ul class="list" id="part-places">' + rows.map(function (h) {
         var p = Store.placeOf(h);
         var loc = Store.location(p.locationID);
-        var sub = p.set ? esc(p.set.name) + (loc ? " · kept at " + esc(loc.name) : "") + " (complete set)"
-          : (h.source !== "loose" ? "From set " + esc(h.source) : "Loose") + (loc && loc.purpose ? " · " + esc(loc.purpose) : "");
+        var kept = h.source && h.source !== "loose" && !p.set ? Store.piecedSets().find(function (s) { return Store.tagOf(s) === h.source; }) : null;
+        var sub = p.unlocated ? "Needed by " + esc(waitingFor(g.key)) : p.set ? esc(p.set.name) + (loc ? " · kept at " + esc(loc.name) : "") + " (complete set)"
+          : (kept ? "Reserved for " + esc(kept.name) : h.source !== "loose" ? "From set " + esc(h.source) : "Loose") + (loc && loc.purpose ? " · " + esc(loc.purpose) : "");
         return '<li class="row place-row" tabindex="0" data-id="' + esc(h.id) + '">' +
           '<div><div class="name">' + placeDot(h) + esc(placeLabel(h)) + '</div><div class="meta">' + sub + "</div>" +
           '<div class="bar-track"><div class="bar-fill" style="width:' + (g.total ? 100 * h.quantity / g.total : 0) + '%"></div></div>' +
           (rows.length > 1 ? '<div class="muted small share">' + percent(h.quantity, g.total) + " of this part</div>" : "") + "</div>" +
           '<div class="qty">' + (h.isEstimate ? "~" : "") + num(h.quantity) + "</div></li>";
       }).join("") + "</ul>" +
-      '<p class="muted small" style="margin:0">Click a place to change its count, move it, or add notes.</p>' +
+      '<p class="muted small" style="margin:0">Click a place to change its count, move it, or add notes.' +
+        (rows.some(function (h) { return h.unlocated; }) ? " Click “Not located” when you find some." : "") + '</p>' +
       '<div class="actions">' + (docked ? "" : '<button id="p-close">Close</button>') +
       '<button class="primary" id="p-add">Add more of this part</button></div>';
   }
@@ -262,17 +266,22 @@
       }, docked ? null : back);
     });
   }
+  // The sets in pieces that are still missing this part: "Castle (4) and Police Car (2)".
+  function waitingFor(key) {
+    var names = Store.linesFor(key).filter(function (l) { return l.missing; }).map(function (l) { return l.set.name + " (" + num(l.missing) + ")"; });
+    return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
 
   // ---------- Overview, side panels ----------
   var BIN_COLORS = ["#0055BF", "#E3000B", "#237841", "#F2A900", "#FE8A18", "#6C3082", "#00A3DA", "#8A6E4B"];
-  var SET_COLOR = "#C2410C", NONE_COLOR = "#A0A5A9";
+  var SET_COLOR = "#C2410C", NONE_COLOR = "#A0A5A9", UNLOCATED_COLOR = "#D6B656";
   function binColor(id) {
     var i = Store.data.locations.slice().sort(byName).findIndex(function (l) { return l.id === id; });
     return i < 0 ? NONE_COLOR : BIN_COLORS[i % BIN_COLORS.length];
   }
   function placeColor(h) {
     var p = Store.placeOf(h);
-    return p.set ? SET_COLOR : p.locationID ? binColor(p.locationID) : NONE_COLOR;
+    return p.unlocated ? UNLOCATED_COLOR : p.set ? SET_COLOR : p.locationID ? binColor(p.locationID) : NONE_COLOR;
   }
   function placeDot(h) { return '<span class="dot" style="background:' + placeColor(h) + '"></span>'; }
   function stackedBar(rows) {
@@ -282,13 +291,14 @@
     }).join("") + "</div>";
   }
 
-  // Counts for every place, over the whole collection: bins, inside complete sets, no location.
+  // Counts for every place, over the whole collection: bins, inside complete sets, no bin yet, not located.
   function placeCounts() {
-    var c = { "": 0, sets: 0, none: 0 };
-    Store.data.holdings.forEach(function (h) {
+    var c = { "": 0, sets: 0, none: 0, unlocated: 0 };
+    Store.entries().forEach(function (h) {
       var p = Store.placeOf(h);
       c[""] += h.quantity;
-      if (p.set) c.sets += h.quantity;
+      if (p.unlocated) c.unlocated += h.quantity;
+      else if (p.set) c.sets += h.quantity;
       else if (p.locationID) c[p.locationID] = (c[p.locationID] || 0) + h.quantity;
       else c.none += h.quantity;
     });
@@ -302,12 +312,13 @@
     var complete = sets.filter(function (s) { return s.status === "complete"; }).length;
     $("#stats").innerHTML =
       stat("Pieces", num(c[""]), num(partGroups().length) + " kinds", "", "") +
-      stat("In bins", num(c[""] - c.sets - c.none), num(locs.length) + (locs.length === 1 ? " location" : " locations")) +
+      stat("In bins", num(c[""] - c.sets - c.none - c.unlocated), num(locs.length) + (locs.length === 1 ? " location" : " locations")) +
       stat("Inside complete sets", num(c.sets), "stay with their set", "orange", "sets") +
-      stat("Sets", num(sets.length), num(complete) + " complete · " + num(sets.length - complete) + " parted out");
+      (c.unlocated || partsState.locationID === "unlocated" ? stat("Not located", num(c.unlocated), "yours, still to find", "", "unlocated") : "") +
+      stat("Sets", num(sets.length), num(complete) + " complete · " + num(sets.length - complete) + " in pieces");
     $("#bin-strip").innerHTML = locs.map(function (l) {
       return binCard(l.id, l.name, l.purpose || "No description yet", c[l.id] || 0, c[""]);
-    }).join("") + (locs.length && c.none ? binCard("none", "No location", "Not in a bin yet", c.none, c[""]) : "");
+    }).join("") + (locs.length && c.none ? binCard("none", "No bin yet", "Logged without a bin", c.none, c[""]) : "");
   }
   function binCard(filter, name, purpose, n, total) {
     var on = partsState.locationID === filter;
@@ -384,20 +395,23 @@
     }).join("") +
       '<a href="#parts" data-filter="sets"><span class="dot" style="background:' + SET_COLOR + '"></span>' +
       '<span class="sb-name">Inside complete sets</span><span class="n">' + num(c.sets) + "</span></a>" +
+      (c.unlocated ? '<a href="#parts" data-filter="unlocated"><span class="dot" style="background:' + UNLOCATED_COLOR + '"></span>' +
+        '<span class="sb-name">Not located</span><span class="n">' + num(c.unlocated) + "</span></a>" : "") +
       (locs.length ? "" : '<a href="#locations" class="sb-empty">Add your first bin</a>');
   }
 
   // "20 in bins · 4 inside complete sets", when a part is in both kinds of place.
   function splitLine(holdings) {
-    var inSets = 0, loose = 0, nowhere = 0;
+    var inSets = 0, loose = 0, nowhere = 0, unlocated = 0;
     holdings.forEach(function (h) {
       var p = Store.placeOf(h);
-      if (p.set) inSets += h.quantity; else if (p.locationID) loose += h.quantity; else nowhere += h.quantity;
+      if (p.unlocated) unlocated += h.quantity; else if (p.set) inSets += h.quantity; else if (p.locationID) loose += h.quantity; else nowhere += h.quantity;
     });
     var parts = [];
     if (loose) parts.push(num(loose) + " in bins");
     if (inSets) parts.push(num(inSets) + " inside complete sets");
-    if (nowhere) parts.push(num(nowhere) + " with no location");
+    if (nowhere) parts.push(num(nowhere) + " with no bin yet");
+    if (unlocated) parts.push(num(unlocated) + " not located");
     return parts.length > 1 ? '<div class="muted">' + parts.join(" · ") + "</div>" : "";
   }
 
@@ -416,7 +430,7 @@
       // Colors already in the collection fill in when Rebrickable's list isn't available.
       var seen = {};
       list.forEach(function (c) { seen[c.id] = true; });
-      Store.data.holdings.forEach(function (h) {
+      Store.entries().forEach(function (h) {
         if (h.colorID >= 0 && !seen[h.colorID]) {
           seen[h.colorID] = true;
           list.push({ id: h.colorID, name: h.colorName, rgb: h.colorRGB });
@@ -464,7 +478,7 @@
   // Parts already in the collection that match every word, one per part number.
   function ownedParts(q) {
     var words = q.toLowerCase().split(" "), byNumber = {}, list = [];
-    Store.data.holdings.forEach(function (h) {
+    Store.entries().forEach(function (h) {
       var k = h.partNumber.toLowerCase();
       var p = byNumber[k];
       if (!p) {
@@ -542,6 +556,15 @@
   // Edit one entry (id), or add loose parts (no id), optionally pre-filled (prefill).
   // back: what to show when done, instead of just closing (the part's breakdown).
   function editHolding(id, prefill, back) {
+    if (id && id.indexOf("unlocated|") === 0) {
+      // Found some of the pieces that weren't located: that's logging them.
+      var u = Store.entries().find(function (x) { return x.id === id; });
+      if (!u) return;
+      prefill = { partNumber: u.partNumber, partName: u.partName, colorName: u.colorName, colorID: u.colorID, colorRGB: u.colorRGB,
+        imageURL: u.imageURL, found: "Up to " + num(u.quantity) + " of these are not located yet, for " + waitingFor(id.slice(10)) +
+          ". The ones you log here stop being “not located”, so your total stays the same." };
+      id = null;
+    }
     var h = id ? Store.data.holdings.find(function (x) { return x.id === id; }) : null;
     var opened = h ? Object.assign({}, h) : null; // as the form shows it, to tell what was changed
     var v = h || Object.assign({ partNumber: "", partName: "", colorName: "", colorID: -1, colorRGB: "", imageURL: "", quantity: 1,
@@ -556,7 +579,8 @@
 
     openDialog(
       '<h2>' + (h ? esc(h.partName) + ' <span class="muted" style="font-weight:500">· ' + esc(placeLabel(h)) + "</span>"
-        : prefill ? "Add more " + esc(v.partName) : "Add part") + "</h2>" +
+        : prefill ? (prefill.found ? "Found: " : "Add more ") + esc(v.partName) : "Add part") + "</h2>" +
+      (!h && prefill && prefill.found ? '<p style="margin:0">' + esc(prefill.found) + "</p>" : "") +
       (h || prefill ? "" :
         '<div class="find"><label>Find a part<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="like plate 2 x 4, or 3001"></label>' +
         '<p class="muted small" id="find-status" role="status"></p><ul id="find-results"></ul></div>') +
@@ -570,16 +594,17 @@
       '<p class="muted small" id="f-color-hint" style="margin:6px 0"></p>' +
       '<div class="color-grid" id="color-grid" role="group" aria-label="Colors"></div></details>' +
       '<p class="muted small" id="f-status" role="status" style="grid-column:1/-1;margin:0">' +
-        (h ? "" : "Search above, or type the part number here, and the name and picture fill in.") + "</p>" +
+        (h || prefill ? "" : "Search above, or type the part number here, and the name and picture fill in.") + "</p>" +
       '<label style="grid-column:1/-1">Name<input id="f-name" value="' + esc(v.partName) + '" placeholder="for example Brick 2 x 4"></label>' +
       '<label>Quantity<input id="f-qty" type="number" min="0" max="100000" inputmode="numeric" value="' + esc(v.quantity) + '"></label>' +
       (inSet
         ? '<p class="small" style="margin:0;align-self:end">Inside the complete set <strong>' + esc(inSet.name) +
-          "</strong>. To put these pieces in a bin, part the set out on <a href=\"#set-" + esc(inSet.id) + "\">its page</a>.</p>"
+          "</strong>. To put these pieces in a bin, take the set apart on <a href=\"#set-" + esc(inSet.id) + "\">its page</a>.</p>"
         : '<label>Stored in<select id="f-loc">' + locationOptions(v.locationID) + "</select></label>") +
+      '<div id="f-for-box" style="grid-column:1/-1" hidden></div>' +
       '<label class="check" style="grid-column:1/-1"><input id="f-est" type="checkbox"' + (v.isEstimate ? " checked" : "") + "> Rough estimate (“about 400”)</label>" +
       '<label style="grid-column:1/-1">Notes<textarea id="f-notes">' + esc(v.notes) + "</textarea></label>" +
-      (h && h.source !== "loose" ? '<p class="muted small" style="grid-column:1/-1;margin:0">From set ' + esc(h.source) + "</p>" : "") +
+      (inSet ? '<p class="muted small" style="grid-column:1/-1;margin:0">From set ' + esc(h.source) + "</p>" : "") +
       '<p class="error" id="f-error" style="grid-column:1/-1;margin:0" hidden></p>' +
       '<div class="actions" style="grid-column:1/-1">' +
       (h ? '<button type="button" class="danger" id="f-delete" style="margin-right:auto">Delete</button>' : "") +
@@ -603,13 +628,31 @@
           $("#f-swatch", root).innerHTML = c ? swatch(c.rgb) : "";
         }
 
+        // Which set in pieces these are for. Only asked when one uses this part.
+        var forSet = v.source;
+        function drawFor() {
+          var box = $("#f-for-box", root), n = numberEl.value.trim();
+          if (inSet) return;
+          var c = findColor(colors, colorEl.value) || (colorEl.value === v.colorName ? { id: v.colorID } : null);
+          var lines = n && c ? Store.linesFor(Store.groupKey({ partNumber: n, colorID: c.id, colorName: "" })) : [];
+          var options = lines.map(function (l) { return { tag: Store.tagOf(l.set), name: l.set.name + " (" + l.set.setNumber + ")" }; });
+          var kept = v.source !== "loose" && !options.some(function (o) { return o.tag === v.source; })
+            ? Store.piecedSets().find(function (s) { return Store.tagOf(s) === v.source; }) : null;
+          if (kept) options.push({ tag: v.source, name: kept.name + " (" + kept.setNumber + ")" });
+          box.hidden = !options.length;
+          box.innerHTML = options.length ? '<label>For which set?<select id="f-for"><option value="loose">Whichever needs it first, by your set order</option>' +
+            options.map(function (o) { return '<option value="' + esc(o.tag) + '"' + (o.tag === forSet ? " selected" : "") + ">Only " + esc(o.name) + "</option>"; }).join("") +
+            "</select></label>" : "";
+          on($("#f-for", box), "change", function (e) { forSet = e.target.value; });
+        }
+
         // Part number -> name and picture: first from parts already owned, then Rebrickable.
         function lookUpPart() {
           var n = numberEl.value.trim();
           if (n.toLowerCase() === lastLooked) return;
           lastLooked = n.toLowerCase();
           if (!n) { status(""); return; }
-          var same = Store.data.holdings.filter(function (x) { return x.partNumber.toLowerCase() === n.toLowerCase() && x !== h; });
+          var same = Store.entries().filter(function (x) { return x.partNumber.toLowerCase() === n.toLowerCase() && x !== h; });
           var known = same.find(function (x) { return x.imageURL; }) || same[0];
           partColors = null; setColorOptions();
           if (known) { fill(known.partName, known.imageURL, "✓ " + known.partName + " (from your collection)"); fetchPartColors(n); colorImage(); return; }
@@ -700,10 +743,10 @@
           });
         }
 
-        on(numberEl, "input", function () { clearTimeout(timer); timer = setTimeout(lookUpPart, 600); });
+        on(numberEl, "input", function () { drawFor(); clearTimeout(timer); timer = setTimeout(lookUpPart, 600); });
         on(numberEl, "change", function () { clearTimeout(timer); lookUpPart(); });
         var colorTimer = null;
-        on(colorEl, "input", function () { drawSwatch(); clearTimeout(colorTimer); colorTimer = setTimeout(colorImage, 400);
+        on(colorEl, "input", function () { drawSwatch(); drawFor(); clearTimeout(colorTimer); colorTimer = setTimeout(colorImage, 400);
           colorFilter = colorEl.value; $("#color-box", root).open = true; setColorOptions(); });
         on($("#color-grid", root), "click", function (e) {
           var b = e.target.closest("[data-color]");
@@ -718,6 +761,7 @@
             if (b) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: "nearest" }); }
           } else markColor();
           drawSwatch();
+          drawFor();
           colorImage();
         });
         if ($("#find-q", root)) bindPartSearch(root, function (p) {
@@ -729,6 +773,7 @@
           status("✓ " + p.name + ". Now pick its color and how many.");
           partColors = null; lastColorKey = null; setColorOptions();
           fetchPartColors(p.partNumber);
+          drawFor();
           colorImage();
           $("#color-box summary", root).focus();
         });
@@ -737,15 +782,22 @@
           colors = list.sort(byName);
           setColorOptions();
           drawSwatch();
+          drawFor();
           colorImage(); // fixes the picture of a part added before this existed
         });
         drawSwatch();
+        drawFor();
         if (v.partNumber) fetchPartColors(v.partNumber);
 
         on($("#f-cancel", root), "click", done);
         on($("a[href^='#set-']", root), "click", closeDialog);
         on($("#f-delete", root), "click", function (e) {
-          if (e.target.dataset.armed) { Store.deleteHolding(h.id); done(); toast("Deleted."); return; }
+          if (e.target.dataset.armed) {
+            var had = Store.gaps();
+            Store.deleteHolding(h.id); done(); toast("Deleted.");
+            if (!inSet) askAboutMissing(had, placeLabel(h));
+            return;
+          }
           e.target.dataset.armed = "1"; e.target.textContent = "Click again to delete";
         });
         on($("#part-form", root), "submit", function (e) {
@@ -766,6 +818,7 @@
             locationID: inSet ? h.locationID : $("#f-loc", root).value || null,
             notes: $("#f-notes", root).value
           };
+          if (!inSet) fields.source = $("#f-for", root) ? $("#f-for", root).value : "loose";
           // Only Rebrickable's colors are allowed (or blank for Unknown), so every color has an id and a swatch.
           var match = findColor(colors, color);
           var known = h || prefill;  // a color that already came from Rebrickable stays valid
@@ -787,19 +840,48 @@
             if ("quantity" in fields && current) {
               fields.quantity = Math.max(0, current.quantity + fields.quantity - opened.quantity);
             }
+            var gapsBefore = Store.gaps();
+            // A smaller count, of the same part: were they put somewhere else, or are they gone?
+            var fewer = !inSet && current && fields.quantity < current.quantity && !("partNumber" in fields) && !("colorID" in fields) && !("source" in fields);
             if (!Store.updateHolding(h.id, fields)) toast("This entry was deleted meanwhile, so there was nothing to save.");
           } else {
             var before = 0;
+            var waiting = Store.linesFor(Store.groupKey(Object.assign({}, fields))).reduce(function (s, l) { return s + l.missing; }, 0);
             var result = Store.addLoose(fields);
             before = result.holding.quantity - fields.quantity;
             var where = Store.location(fields.locationID);
-            toast(result.merged
-              ? "Added " + num(fields.quantity) + " to the " + num(before) + " already in " + (where ? where.name : "no location") + "."
+            var still = Store.linesFor(Store.groupKey(result.holding)).reduce(function (s, l) { return s + l.missing; }, 0);
+            var filled = waiting - still;
+            if (filled) toast((filled === fields.quantity ? num(filled) + (filled === 1 ? " piece" : " pieces") + " found" : num(filled) + " of them filled a gap in your sets") +
+              (still ? ". " + num(still) + " still not located." : ". All of these are located now."));
+            else toast(result.merged
+              ? "Added " + num(fields.quantity) + " to the " + num(before) + " already in " + (where ? where.name : "no bin") + "."
               : "Part added.");
           }
           done();
+          if (fewer) askAboutMissing(gapsBefore, placeLabel(h));
         });
         function showErr(m) { var el = $("#f-error", root); el.textContent = m; el.hidden = false; }
+      });
+  }
+
+  // After a count went down: if sets in pieces are now short of those pieces, are they misplaced or gone?
+  function askAboutMissing(before, place) {
+    var more = [], now = Store.gaps(), n = 0;
+    Object.keys(now).forEach(function (k) {
+      var d = now[k].missing - (before[k] ? before[k].missing : 0);
+      if (d > 0) { more.push({ setID: now[k].setID, key: now[k].key, count: d }); n += d; }
+    });
+    if (!n) return;
+    var one = n === 1;
+    var names = more.map(function (m) { return Store.data.sets.find(function (s) { return s.id === m.setID; }).name; });
+    openDialog("<h2>What happened to " + (one ? "that piece" : "those " + num(n) + " pieces") + "?</h2>" +
+      "<p>" + esc(names.join(", ")) + (one ? " needs it" : " needs them") + ", and " + (one ? "it's" : "they're") + " no longer in " + esc(place) + ".</p>" +
+      '<div class="choices"><button id="am-lost-track"><strong>' + (one ? "It's" : "They're") + ' somewhere else</strong><span class="muted small">Counts as “not located” and stays in your total.</span></button>' +
+      '<button id="am-gone"><strong>' + (one ? "It's" : "They're") + ' gone for good</strong><span class="muted small">Leaves your total, and the set shows ' + (one ? "it" : "them") + " as lost.</span></button></div>",
+      function (root) {
+        on($("#am-lost-track", root), "click", closeDialog);
+        on($("#am-gone", root), "click", function () { closeDialog(); Store.markGone(more); toast("Marked as lost."); });
       });
   }
 
@@ -842,8 +924,10 @@
       '<p class="muted small" style="margin:0">“-1” is added for you if you leave it off.</p>' +
       '<div id="lookup-result"></div></section>' +
       '<div class="head-row"><h2>' + (sets.length ? num(copies) + (copies === 1 ? " set" : " sets") + " in the collection" : "No sets yet") + "</h2></div>" +
+      orderHTML() +
       (sets.length ? '<div class="cards">' + sets.map(setCard).join("") + "</div>"
         : '<p class="muted">Look up a set above and every part in it is added to your parts list.</p>');
+    bindOrder();
     on($("#lookup-form"), "submit", function (e) { e.preventDefault(); doLookup(); });
     on($("#set-number"), "input", function (e) { lookup.number = e.target.value; });
     $all(".card").forEach(function (c) { on(c, "click", function () { location.hash = "set-" + c.dataset.id; }); });
@@ -852,7 +936,42 @@
 
   function statusTag(s) {
     return s.status === "complete"
-      ? '<span class="tag status-complete">Complete</span>' : '<span class="tag">Parted out</span>';
+      ? '<span class="tag status-complete">Complete</span>' : '<span class="tag">In pieces</span>';
+  }
+
+  // Which set in pieces gets found parts first. Only worth showing once there are two.
+  function orderHTML() {
+    var list = Store.piecedSets();
+    if (list.length < 2) return "";
+    return '<section class="lookup"><h2>Which set gets found pieces first</h2>' +
+      '<p class="muted small" style="margin:0 0 10px">When two sets need the same part, the one higher up is filled first. Moving a set never changes your totals.</p>' +
+      '<ol class="list" id="set-order">' + list.map(function (s, i) {
+        var r = Store.setSummary(s.id);
+        return '<li class="row order-row"><span class="order-n">' + (i + 1) + "</span>" +
+          '<div><div class="name"><a href="#set-' + esc(s.id) + '">' + esc(s.name) + '</a></div><div class="meta"><span>' + progressText(r) + "</span></div>" + progressBar(r) + "</div>" +
+          '<span class="bar" style="margin:0"><button data-move="' + esc(s.id) + '" data-to="' + (i - 1) + '" aria-label="Move ' + esc(s.name) + ' up"' + (i ? "" : " disabled") + ">↑</button>" +
+          '<button data-move="' + esc(s.id) + '" data-to="' + (i + 1) + '" aria-label="Move ' + esc(s.name) + ' down"' + (i < list.length - 1 ? "" : " disabled") + ">↓</button></span></li>";
+      }).join("") + "</ol></section>";
+  }
+  function bindOrder() {
+    $all("[data-move]").forEach(function (b) {
+      on(b, "click", function () {
+        var id = b.dataset.move, up = +b.dataset.to < Store.piecedSets().findIndex(function (s) { return s.id === id; });
+        Store.moveSet(id, +b.dataset.to); // redraws
+        var same = $all("[data-move]").filter(function (x) { return x.dataset.move === id && !x.disabled; });
+        var next = same[up ? 0 : same.length - 1];
+        if (next) next.focus({ preventScroll: true });
+      });
+    });
+  }
+  function progressText(r) {
+    var due = r.want - r.lost;
+    return (r.missing ? num(r.found) + " of " + num(due) + " pieces located" : due ? "All " + num(due) + " pieces located" : "No pieces") +
+      (r.lost ? " · " + num(r.lost) + " lost" : "");
+  }
+  function progressBar(r) {
+    var due = r.want - r.lost;
+    return '<div class="bar-track"><div class="bar-fill" style="width:' + (due ? 100 * r.found / due : 0) + '%"></div></div>';
   }
 
   function setCard(s) {
@@ -861,7 +980,8 @@
       '<div class="body"><strong>' + esc(s.name) + "</strong>" +
       '<span class="muted small">' + esc(s.setNumber) + " · " + esc(s.year) + " · " + num(s.numParts) + " pieces</span>" +
       '<span class="meta" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' + statusTag(s) +
-      (s.copies > 1 ? '<span class="copies">×' + s.copies + " copies</span>" : "") + "</span></div></button>";
+      (s.copies > 1 ? '<span class="copies">×' + s.copies + " copies</span>" : "") + "</span>" +
+      (s.status === "parted" ? '<span class="muted small">' + progressText(Store.setSummary(s.id)) + "</span>" : "") + "</div></button>";
   }
 
   async function doLookup() {
@@ -899,27 +1019,25 @@
     var lines = Rebrickable.consolidate(lookup.rows, lookup.includeSpares);
     var pieces = totalQty(lines);
     var spareCount = totalQty(lookup.rows.filter(function (r) { return r.isSpare; }));
-    var owned = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber; });
-    var mode = owned ? owned.status : lookup.mode;
+    var owned = Store.data.sets.filter(function (s) { return s.setNumber === set.setNumber; });
+    var mode = lookup.mode;
     var path = themePath(set.themeID);
+    var UNKNOWN = '<option value="">I don\'t know where</option>';
 
-    var placeHTML;
-    if (owned) {
-      placeHTML = "<p style=\"margin:0\">You already have " + (owned.copies === 1 ? "this set" : owned.copies + " copies") +
-        ". Adding it again counts another copy and adds its parts. It's " +
-        (owned.status === "complete" ? "a complete set, so the new pieces stay with it.</p>" : "parted out, so choose the bin for the new pieces.</p>") +
-        (owned.status === "parted" ? '<label>Bin for the pieces<select id="bin">' + locationOptions(lookup.binID) + "</select></label>" : "");
-    } else {
-      placeHTML =
-        '<fieldset class="choice"><legend>What happens to it?</legend>' +
-        '<label class="check"><input type="radio" name="mode" value="complete"' + (mode === "complete" ? " checked" : "") + "> " +
-        "<span><strong>Keep it complete</strong><br><span class=\"muted small\">Built or in its box. The pieces count in your collection and stay with the set.</span></span></label>" +
-        (mode === "complete" ? '<label class="indent">Kept at (optional)<select id="shelf">' + locationOptions(lookup.shelfID) + "</select></label>" : "") +
-        '<label class="check"><input type="radio" name="mode" value="parted"' + (mode === "parted" ? " checked" : "") + "> " +
-        "<span><strong>Part it out into a bin</strong><br><span class=\"muted small\">Taken apart and mixed in with other pieces.</span></span></label>" +
-        (mode === "parted" ? '<label class="indent">Bin<select id="bin">' + locationOptions(lookup.binID) + "</select></label>" : "") +
-        "</fieldset>";
-    }
+    var placeHTML =
+      (owned.length ? '<p style="margin:0">You already have ' + owned.map(function (s) {
+        return num(s.copies) + (s.status === "complete" ? " complete" : " in pieces");
+      }).join(" and ") + ". This adds another copy.</p>" : "") +
+      '<fieldset class="choice"><legend>' + (owned.length ? "What about this copy?" : "Is it built, or in pieces?") + "</legend>" +
+      '<label class="check"><input type="radio" name="mode" value="complete"' + (mode === "complete" ? " checked" : "") + "> " +
+      "<span><strong>Complete</strong><br><span class=\"muted small\">Built or in its box. Its pieces count in your collection and stay with the set.</span></span></label>" +
+      (mode === "complete" ? '<label class="indent">Kept at (optional)<select id="shelf">' + locationOptions(lookup.shelfID, '<option value="">Not set</option>') + "</select></label>" : "") +
+      '<label class="check"><input type="radio" name="mode" value="parted"' + (mode === "parted" ? " checked" : "") + "> " +
+      "<span><strong>In pieces</strong><br><span class=\"muted small\">You have its pieces, mixed in with others. Logging them later won't count them twice.</span></span></label>" +
+      (mode === "parted" ? '<label class="indent">Where are its pieces?<select id="bin">' + locationOptions(lookup.binID, UNKNOWN) + "</select></label>" +
+        '<p class="muted small indent" style="margin:0">' + (lookup.binID ? "All of them are logged in that bin now."
+          : "They count as “not located” until you log them. Pieces already in your bins are matched right away.") + "</p>" : "") +
+      "</fieldset>";
 
     box.innerHTML =
       '<div class="preview">' + (set.imageURL ? '<img alt="" src="' + esc(set.imageURL) + '">' : "") +
@@ -931,7 +1049,7 @@
           num(spareCount) + " spare " + (spareCount === 1 ? "part" : "parts") + "</label>"
         : '<p class="muted small" style="margin:0">Rebrickable lists no spare parts for this set.</p>') +
       placeHTML +
-      (lines.length ? '<div><button class="primary" id="add-set">' + (owned ? "Add another copy (" + num(pieces) + " parts)" : "Add set and " + num(pieces) + " parts") + "</button></div>"
+      (lines.length ? '<div><button class="primary" id="add-set">' + (owned.length ? "Add another copy (" + num(pieces) + " parts)" : "Add set and " + num(pieces) + " parts") + "</button></div>"
         : '<p class="muted">Rebrickable lists no parts for this set.</p>') +
       "</div></div>" +
       (lines.length ? '<details style="margin-top:16px"><summary>See the inventory</summary><ul class="list" style="margin-top:8px">' +
@@ -943,16 +1061,16 @@
     on($("#spares"), "change", function (e) { lookup.includeSpares = e.target.checked; drawLookup(); });
     $all("input[name=mode]").forEach(function (r) { on(r, "change", function () { lookup.mode = r.value; drawLookup(); }); });
     on($("#shelf"), "change", function (e) { lookup.shelfID = e.target.value; });
-    on($("#bin"), "change", function (e) { lookup.binID = e.target.value; });
+    on($("#bin"), "change", function (e) { lookup.binID = e.target.value; drawLookup(); $("#bin").focus(); });
     on($("#add-set"), "click", function () {
       var parted = mode === "parted";
-      var added = Store.importSet(set, lines, lookup.includeSpares,
+      var r = Store.importSet(set, lines, lookup.includeSpares,
         { status: mode, locationID: (parted ? lookup.binID : lookup.shelfID) || null });
       var where = Store.location(parted ? lookup.binID : null);
-      toast("Added " + set.name + " (" + num(added) + " parts" + (where ? ", in " + where.name : "") + ").");
-      var saved = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber; });
+      toast("Added " + set.name + " (" + num(r.pieces) + " pieces" + (where ? ", in " + where.name
+        : r.found ? ", " + num(r.found) + " already in your bins" : "") + ").");
       lookup = newLookup(lookup);
-      location.hash = "set-" + saved.id;
+      location.hash = "set-" + r.set.id;
     });
   }
 
@@ -961,34 +1079,39 @@
       mode: prev ? prev.mode : "complete", shelfID: prev ? prev.shelfID : "", binID: prev ? prev.binID : "" };
   }
 
-  // The location all of these parts share, or "" when they're spread out or have none.
-  function commonLocation(parts) {
-    var first = parts.length ? parts[0].locationID : null;
-    return first && parts.every(function (p) { return p.locationID === first; }) ? first : "";
-  }
-
   function renderSetDetail(id) {
     var s = Store.data.sets.find(function (x) { return x.id === id; });
     if (!s) { main.innerHTML = '<div class="empty-state"><h1>Set not found</h1><p><a href="#sets">Back to sets</a></p></div>'; return; }
-    var parts = Store.data.holdings.filter(function (h) { return h.source === s.setNumber; })
-      .sort(function (a, b) { return a.colorName.localeCompare(b.colorName) || a.partName.localeCompare(b.partName); });
+    var pieced = s.status === "parted";
+    var byColor = function (a, b) { return a.colorName.localeCompare(b.colorName) || a.partName.localeCompare(b.partName); };
+    var parts = pieced ? [] : Store.data.holdings.filter(function (h) { return h.source === Store.tagOf(s); }).sort(byColor);
+    var lines = pieced ? Store.setLines(s.id).slice().sort(byColor) : [];
+    var sum = Store.setSummary(s.id);
     var path = themePath(s.themeID);
     var pieces = totalQty(parts);
     var statusHTML;
-    if (s.status === "complete") {
+    if (!pieced) {
       statusHTML = '<section class="status-box"><h2>' + statusTag(s) + "</h2>" +
         "<p>Built or in its box. Its " + num(pieces) + " pieces count in your collection and show as “In set " + esc(s.setNumber) + "”.</p>" +
         '<div class="bar"><label class="grow">Kept at<select id="shelf">' + locationOptions(s.locationID, '<option value="">Not set</option>') + "</select></label>" +
-        '<button id="part-out">Part it out…</button></div></section>';
+        '<button id="part-out">Take it apart…</button></div></section>';
     } else {
-      var common = Store.location(commonLocation(parts));
-      var spread = {};
-      parts.forEach(function (h) { spread[h.locationID || "none"] = true; });
+      var order = Store.piecedSets(), place = order.indexOf(s) + 1;
       statusHTML = '<section class="status-box"><h2>' + statusTag(s) + "</h2>" +
-        "<p>Taken apart. Its pieces are " + (common ? "in <strong>" + esc(common.name) + "</strong>"
-          : Object.keys(spread).length > 1 ? "spread over " + Object.keys(spread).length + " places" : "not in any location yet") + ".</p>" +
-        '<div class="bar"><button id="part-out">Move all its pieces to one bin…</button><button id="rebuild">It\'s complete again…</button></div></section>';
+        '<p id="set-progress"><strong>' + progressText(sum) + "</strong>" + (sum.missing ? ", " + num(sum.missing) + " not located" : "") + "</p>" + progressBar(sum) +
+        (order.length > 1 ? '<p class="small muted" style="margin-top:10px">Number ' + place + " of " + order.length +
+          ' to get found pieces. <a href="#sets">Change the order</a></p>' : '<div style="height:10px"></div>') +
+        '<div class="bar">' + (sum.missing ? '<button id="put-rest">The rest are in one bin…</button>' : "") +
+        (lines.length ? '<button id="rebuild">It\'s complete again…</button>' : "") + "</div></section>";
     }
+    var missing = lines.filter(function (l) { return l.missing; }), located = lines.filter(function (l) { return !l.missing; });
+    var partsHTML = !pieced
+      ? "<h2>Parts from this set (" + num(pieces) + ")</h2>" + '<ul class="list" id="set-parts">' + parts.map(holdingRow).join("") + "</ul>"
+      : (missing.length ? "<h2>Still to find (" + num(sum.missing) + ")</h2>" +
+          '<p class="muted small">Tap a part when you find some, or to say that it\'s lost.</p>' +
+          '<ul class="list" id="set-missing">' + missing.map(lineRow).join("") + "</ul>" : "") +
+        (located.length ? "<h2 style=\"margin-top:24px\">Located</h2>" + '<ul class="list" id="set-located">' + located.map(lineRow).join("") + "</ul>" : "") +
+        (lines.length ? "" : '<p class="muted">There\'s no parts list for this set here. Delete it and look the set up again to get one.</p>');
     main.innerHTML =
       '<p><a href="#sets">← Sets</a></p>' +
       '<div class="detail">' + (s.imageURL ? '<img alt="" src="' + esc(s.imageURL) + '">' : "") +
@@ -999,68 +1122,154 @@
       "</dd><dt>Pieces per copy</dt><dd>" + num(s.numParts) + "</dd><dt>Spares included</dt><dd>" + (s.includesSpares ? "Yes" : "No") +
       "</dd><dt>Copies</dt><dd><span class=\"stepper\"><button id=\"less\" aria-label=\"One fewer copy\"" + (s.copies <= 1 ? " disabled" : "") +
       ">−</button><strong>" + s.copies + "</strong><button id=\"more\" aria-label=\"One more copy\">+</button></span></dd></dl>" +
-      '<p class="muted small">Changing copies here doesn\'t change part counts. To add the parts of another copy, look the set up again.</p>' +
+      '<p class="muted small">' + (pieced ? "Each copy adds its pieces to what this set needs."
+        : "Changing copies here doesn\'t change part counts. To add the parts of another copy, look the set up again.") + "</p>" +
       statusHTML +
       '<div class="bar"><a href="https://rebrickable.com/sets/' + encodeURIComponent(s.setNumber) + '/" style="align-self:center">View on Rebrickable</a>' +
-      '<button id="show-parts">Show in parts list</button><button class="danger" id="delete-set">Delete set…</button></div>' +
-      "</div></div>" +
-      "<h2>Parts from this set (" + num(pieces) + ")</h2>" +
-      '<ul class="list" id="set-parts">' + parts.map(holdingRow).join("") + "</ul>";
-    on($("#less"), "click", function () { Store.updateSet(s.id, { copies: Math.max(1, s.copies - 1) }); });
-    on($("#more"), "click", function () { Store.updateSet(s.id, { copies: Math.min(99, s.copies + 1) }); });
+      (pieced ? "" : '<button id="show-parts">Show in parts list</button>') + '<button class="danger" id="delete-set">Delete set…</button></div>' +
+      "</div></div>" + partsHTML;
+    on($("#less"), "click", function () { Store.changeCopies(s.id, -1); });
+    on($("#more"), "click", function () { Store.changeCopies(s.id, 1); });
     on($("#shelf"), "change", function (e) { Store.updateSet(s.id, { locationID: e.target.value || null }); toast("Saved."); });
+    // With more than one copy, some can be taken apart or rebuilt and the rest left as they are.
+    var copiesField = s.copies > 1 ? '<label>How many copies<input id="n-copies" type="number" min="1" max="' + s.copies + '" value="1" inputmode="numeric"></label>' : "";
+    var copiesIn = function (root) { return s.copies > 1 ? Math.min(s.copies, Math.max(1, parseInt($("#n-copies", root).value, 10) || 1)) : 1; };
     on($("#part-out"), "click", function () {
-      (function () {
-        var pick = commonLocation(parts);
-        openDialog("<h2>" + (s.status === "complete" ? "Part out " : "Move the pieces of ") + esc(s.name) + "</h2>" +
-          "<p>All " + num(pieces) + " of its pieces go into one bin" + (s.status === "complete" ? ", and the set is marked as parted out" : "") + ".</p>" +
-          '<label>Bin<select id="po-bin">' + locationOptions(pick) + "</select></label>" +
-          '<div class="actions"><button id="po-cancel">Cancel</button><button class="primary" id="po-ok">Move the pieces</button></div>',
-          function (root) {
-            on($("#po-cancel", root), "click", closeDialog);
-            on($("#po-ok", root), "click", function () {
-              var locID = $("#po-bin", root).value || null;
-              closeDialog();
-              Store.partOutSet(s.id, locID);
-              var loc = Store.location(locID);
-              toast("Moved " + num(pieces) + " pieces to " + (loc ? loc.name : "no location") + ".");
-            });
+      openDialog("<h2>Take " + esc(s.name) + " apart</h2>" +
+        "<p>Its pieces won't stay with the set any more.</p>" + copiesField +
+        '<label>Where are its pieces?<select id="po-bin">' + locationOptions("", '<option value="">I don\'t know where</option>') + "</select></label>" +
+        '<p class="muted small" style="margin:0">Without a bin, they count as “not located” until you log them. Your total stays the same.</p>' +
+        '<div class="actions"><button id="po-cancel">Cancel</button><button class="primary" id="po-ok">Take it apart</button></div>',
+        function (root) {
+          on($("#po-cancel", root), "click", closeDialog);
+          on($("#po-ok", root), "click", function () {
+            var locID = $("#po-bin", root).value || null, n = copiesIn(root);
+            closeDialog();
+            var r = Store.partOutSet(s.id, locID, n), loc = Store.location(locID);
+            if (!r) return;
+            toast(num(r.pieces) + " pieces are now " + (loc ? "in " + loc.name : "not located") + ".");
+            location.hash = "set-" + r.set.id;
           });
-      })();
+        });
+    });
+    on($("#put-rest"), "click", function () {
+      openDialog("<h2>The rest are in one bin</h2><p>The " + num(sum.missing) + " pieces of " + esc(s.name) +
+        " that aren't located yet are logged in this bin. Pieces already found stay where they are.</p>" +
+        '<label>Bin<select id="pr-bin">' + locationOptions("", '<option value="">Pick a bin</option>') + "</select></label>" +
+        '<div class="actions"><button id="pr-cancel">Cancel</button><button class="primary" id="pr-ok">Log them there</button></div>',
+        function (root) {
+          on($("#pr-cancel", root), "click", closeDialog);
+          on($("#pr-ok", root), "click", function () {
+            var loc = Store.location($("#pr-bin", root).value);
+            if (!loc) { $("#pr-bin", root).focus(); return; }
+            closeDialog();
+            toast("Logged " + num(Store.putRest(s.id, loc.id)) + " pieces in " + loc.name + ".");
+          });
+        });
     });
     on($("#rebuild"), "click", function () {
       openDialog("<h2>" + esc(s.name) + " is complete again</h2>" +
-        "<p>For when the set has been rebuilt or boxed up again. Its " + num(pieces) +
-        " pieces will count as inside the set instead of in bins.</p>" +
-        '<label>Kept at (optional)<select id="rb-shelf">' + locationOptions(s.locationID, '<option value="">Not set</option>') + "</select></label>" +
+        "<p>For when the set has been rebuilt or boxed up again. The pieces found for it leave their bins and count as inside the set.</p>" + copiesField +
+        (sum.missing ? '<fieldset class="choice"><legend>' + num(sum.missing) + (sum.missing === 1 ? " piece isn't" : " pieces aren't") + " located yet</legend>" +
+          '<label class="check"><input type="radio" name="rb-rest" value="in" checked> <span>They\'re in the set too</span></label>' +
+          '<label class="check"><input type="radio" name="rb-rest" value="out"> <span>The set is missing them<br><span class="muted small">They leave your total.</span></span></label></fieldset>' : "") +
+        '<label>Kept at (optional)<select id="rb-shelf">' + locationOptions("", '<option value="">Not set</option>') + "</select></label>" +
         '<div class="actions"><button id="rb-cancel">Cancel</button><button class="primary" id="rb-ok">Mark as complete</button></div>',
         function (root) {
           on($("#rb-cancel", root), "click", closeDialog);
           on($("#rb-ok", root), "click", function () {
-            var shelf = $("#rb-shelf", root).value || null;
+            var shelf = $("#rb-shelf", root).value || null, n = copiesIn(root), out = $("input[name=rb-rest][value=out]", root);
             closeDialog();
-            Store.markSetComplete(s.id, shelf);
+            var to = Store.rebuildSet(s.id, shelf, n, !(out && out.checked));
+            if (!to) return;
             toast(s.name + " is marked as complete.");
+            location.hash = "set-" + to.id;
           });
         });
     });
+    $all("#set-missing, #set-located").forEach(function (ul) { bindRows(ul, function (key) { openLine(s.id, key); }); });
     on($("#show-parts"), "click", function () {
-      partsState = { q: "", locationID: "", source: s.setNumber, shown: PAGE };
+      partsState = { q: "", locationID: "", source: Store.tagOf(s), shown: PAGE };
       location.hash = "parts";
     });
-    bindRows($("#set-parts"), function (hid) { editHolding(hid); });
+    if (!pieced) bindRows($("#set-parts"), function (hid) { editHolding(hid); });
     on($("#delete-set"), "click", function () {
+      var reserved = pieced ? totalQty(Store.data.holdings.filter(function (h) { return h.source === Store.tagOf(s) && h.locationID; })) : 0;
       openDialog(
         "<h2>Delete " + esc(s.name) + "?</h2>" +
-        "<p>Keep the parts if the set was taken apart and mixed into your bins. They stay in the parts list as loose parts.</p>" +
-        '<div class="actions"><button id="d-cancel">Cancel</button><button id="d-keep">Delete set, keep parts</button>' +
-        '<button class="primary" id="d-all">Delete set and its parts</button></div>',
+        (pieced
+          ? "<p>" + (sum.missing ? "Its " + num(sum.missing) + " pieces that aren't located leave your total. " : "") +
+            (sum.found ? "The " + num(sum.found) + " found ones stay in their bins, for the next set that needs them." : "") + "</p>"
+          : "<p>Keep the parts if they're still yours. They stay in the parts list as loose parts.</p>") +
+        '<div class="actions"><button id="d-cancel">Cancel</button>' +
+        (pieced && !reserved ? '<button class="primary" id="d-keep">Delete set</button>'
+          : '<button id="d-keep">Delete set, keep parts</button><button class="primary" id="d-all">Delete set and ' +
+            (pieced ? "the " + num(reserved) + " pieces reserved for it" : "its parts") + "</button>") + "</div>",
         function (root) {
           on($("#d-cancel", root), "click", closeDialog);
-          on($("#d-keep", root), "click", function () { closeDialog(); Store.deleteSet(s.id, false); location.hash = "sets"; toast("Set deleted; parts kept."); });
+          on($("#d-keep", root), "click", function () { closeDialog(); Store.deleteSet(s.id, false); location.hash = "sets"; toast(pieced ? "Set deleted." : "Set deleted; parts kept."); });
           on($("#d-all", root), "click", function () { closeDialog(); Store.deleteSet(s.id, true); location.hash = "sets"; toast("Set and its parts deleted."); });
         });
     });
+  }
+
+  // One part a set in pieces is made of: how many are found, and in which bins.
+  function lineRow(l) {
+    var due = l.want - l.lost;
+    return '<li class="row" tabindex="0" data-id="' + esc(l.key) + '">' + img(l.imageURL, "thumb") +
+      '<div><div class="name">' + esc(l.partName) + '</div><div class="meta"><span>' + swatch(l.colorRGB) + esc(l.partNumber) + " · " + esc(l.colorName) + "</span>" +
+      gatherTags(l.from.map(function (f) { return Object.assign({}, f.holding, { quantity: f.quantity }); })) +
+      (l.lost ? "<span>" + num(l.lost) + " lost</span>" : "") +
+      (l.missing && Store.possibleFor(l).length ? '<span class="tag hint">Possible match</span>' : "") + "</div></div>" +
+      '<div class="qty">' + num(l.found) + '<div class="muted small" style="font-weight:400">of ' + num(due) + "</div></div></li>";
+  }
+  function openLine(setID, key) {
+    var l = Store.setLines(setID).find(function (x) { return x.key === key; });
+    if (!l) { closeDialog(); return; }
+    var again = function () { openLine(setID, key); };
+    var possible = Store.possibleFor(l);
+    var others = l.also.map(function (k) {
+      var h = Store.data.holdings.find(function (x) { return Store.groupKey(x) === k; });
+      return '<li><span>' + esc(h ? h.partNumber + " · " + h.colorName : k.split("|")[0]) + '</span><button data-not="' + esc(k) + '">Not the same</button></li>';
+    }).join("");
+    openDialog('<div class="part-head">' + img(l.imageURL, "thumb big-thumb") +
+      '<div><h2 style="margin:0">' + esc(l.partName) + '</h2><div class="muted">' + swatch(l.colorRGB) + esc(l.partNumber) + " · " + esc(l.colorName) + "</div>" +
+      '<div class="big" id="ln-count">' + num(l.found) + " of " + num(l.want - l.lost) + " located</div><div class=\"muted\">for " + esc(l.set.name) + "</div></div></div>" +
+      (l.from.length ? '<div class="meta">' + gatherTags(l.from.map(function (f) { return Object.assign({}, f.holding, { quantity: f.quantity }); })) + "</div>" : "") +
+      possible.map(function (p, i) {
+        return '<div class="status-box" style="margin:0"><p>You also have <strong>' + num(p.quantity) + "</strong> of " + swatch(p.colorRGB) + esc(p.partNumber) + " · " +
+          esc(p.colorID === -1 ? "color not written down" : p.colorName) + " (" + esc(p.holdings.map(placeLabel).filter(function (x, j, a) { return a.indexOf(x) === j; }).join(", ")) +
+          "). Could they be this piece?</p><button data-same=\"" + i + '">Yes, count them</button></div>';
+      }).join("") +
+      (others ? '<div><div class="small muted">Also counted as this piece</div><ul class="plain-list">' + others + "</ul></div>" : "") +
+      '<label>Lost for good<input id="ln-lost" type="number" min="0" max="' + l.want + '" inputmode="numeric" value="' + l.lost + '"></label>' +
+      '<p class="muted small" style="margin:0">Lost pieces leave your total, and the set lists them as lost.</p>' +
+      '<div class="actions"><button id="ln-close">Close</button>' + (l.missing ? '<button class="primary" id="ln-found">I found some</button>' : "") + "</div>",
+      function (root) {
+        var lostEl = $("#ln-lost", root);
+        // Doesn't redraw the dialog: the next tap may already be on its way to a button here.
+        on(lostEl, "change", function () {
+          var n = Math.max(0, Math.min(l.want, parseInt(lostEl.value, 10) || 0));
+          if (n !== l.lost) Store.setLost(setID, key, n);
+          l = Store.setLines(setID).find(function (x) { return x.key === key; }) || l;
+          lostEl.value = l.lost;
+          $("#ln-count", root).textContent = num(l.found) + " of " + num(l.want - l.lost) + " located";
+          if ($("#ln-found", root)) $("#ln-found", root).hidden = !l.missing;
+        });
+        on($("#ln-close", root), "click", closeDialog);
+        on($("#ln-found", root), "click", function () {
+          editHolding(null, Object.assign({ source: Store.tagOf(l.set), found: num(l.missing) + (l.missing === 1 ? " is" : " are") +
+            " not located yet. The ones you log here stop being “not located”, so your total stays the same." }, {
+            partNumber: l.partNumber, partName: l.partName, colorID: l.colorID, colorName: l.colorName, colorRGB: l.colorRGB, imageURL: l.imageURL }), again);
+        });
+        $all("[data-same]", root).forEach(function (b) {
+          on(b, "click", function () { Store.acceptPart(setID, key, possible[+b.dataset.same].key, true); again(); });
+        });
+        $all("[data-not]", root).forEach(function (b) {
+          on(b, "click", function () { Store.acceptPart(setID, key, b.dataset.not, false); again(); });
+        });
+        (l.missing ? $("#ln-found", root) : $("#ln-close", root)).focus();
+      });
   }
 
   // ---------- Can I build it? ----------
@@ -1143,7 +1352,7 @@
     var full = r.rows.filter(function (x) { return !x.missing; });
     // Never says 100% with a piece missing, or 0% with one found.
     var pct = r.have ? Math.max(1, Math.floor(100 * r.have / r.need)) : 0;
-    var owned = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber; });
+    var owned = Store.data.sets.find(function (s) { return s.setNumber === set.setNumber && s.status === "complete"; });
     var completes = Store.data.sets.some(function (s) { return s.status === "complete"; });
     box.innerHTML =
       '<div class="preview">' + (set.imageURL ? '<img alt="" src="' + esc(set.imageURL) + '">' : "") +
@@ -1154,6 +1363,7 @@
       '<div class="bar-track build-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></div>' +
       '<div id="build-sum">' + num(r.have) + " of " + num(r.need) + " pieces" +
       (short.length ? ". Missing " + num(r.need - r.have) + " pieces of " + num(short.length) + (short.length === 1 ? " kind." : " kinds.") : ".") + "</div>" +
+      (r.unlocated ? '<p style="margin:0" id="build-unlocated">' + num(r.unlocated) + (r.unlocated === 1 ? " of them isn't" : " of them aren't") + " located yet, so you'd have to find " + (r.unlocated === 1 ? "it" : "them") + " first.</p>" : "") +
       (r.estimate ? '<p class="muted small" style="margin:0">Some of your counts are rough estimates, so check those bins.</p>' : "") +
       '<label class="check"><input type="checkbox" id="any-color"' + (build.anyColor ? " checked" : "") + "> Any color will do</label>" +
       (completes ? '<label class="check"><input type="checkbox" id="use-sets"' + (build.useSets ? " checked" : "") +
@@ -1172,7 +1382,7 @@
   function renderLocations() {
     var locs = Store.data.locations.slice().sort(byName);
     var pieces = {}, kinds = {}, sets = {};
-    Store.data.holdings.forEach(function (h) {
+    Store.entries().forEach(function (h) {
       var p = Store.placeOf(h);
       if (!p.set && p.locationID) {
         pieces[p.locationID] = (pieces[p.locationID] || 0) + h.quantity;
@@ -1216,7 +1426,7 @@
       on(b, "click", function () {
         var l = Store.location(b.dataset.delete);
         openDialog("<h2>Delete " + esc(l.name) + "?</h2><p>Its " + num(pieces[l.id] || 0) +
-          " pieces stay in the parts list, with no location." + (sets[l.id] ? " Complete sets kept there stay complete." : "") + "</p>" +
+          " pieces stay in the parts list, with no bin." + (sets[l.id] ? " Complete sets kept there stay complete." : "") + "</p>" +
           '<div class="actions"><button id="x-cancel">Cancel</button><button class="primary" id="x-ok">Delete location</button></div>',
           function (root) {
             on($("#x-cancel", root), "click", closeDialog);
@@ -1321,7 +1531,7 @@
     if (p.locations) adds.push(plural(p.locations, "location", "locations"));
     main.innerHTML = '<h1>This browser has parts of its own</h1><section class="lookup">' +
       (Cloud.projects.length > 1 ? "<p>Choose what to do with them in <strong>" + esc(Cloud.current.name) + "</strong>. To put them in another collection, pick that one in the menu first.</p>" : "") +
-      "<p>“" + esc(Cloud.current.name) + "” has " + plural(totalQty(d.holdings), "piece", "pieces") + ", " + plural(d.sets.length, "set", "sets") + " and " +
+      "<p>“" + esc(Cloud.current.name) + "” has " + plural(totalQty(Store.entries()), "piece", "pieces") + ", " + plural(d.sets.length, "set", "sets") + " and " +
       plural(d.locations.length, "location", "locations") + ". " +
       (adds.length ? "This browser has " + adds.join(", ") + " that it doesn't have." : "This browser has nothing new for it.") + "</p>" +
       (adds.length ? "<p>Pieces of the same part, color and bin are added together. If you typed the same parts in on two computers, they'd be counted twice.</p>" : "") +
@@ -1512,7 +1722,7 @@
       '<label class="check" style="margin-bottom:10px"><input type="checkbox" id="show-key"> Show</label>' +
       '<button id="check-key">Check key</button></div><p id="key-result" role="status"></p></section>' +
       '<section class="lookup"><h2>Backup</h2>' +
-      "<p>" + (Cloud.active ? "“" + esc(Cloud.current.name) + "”" : "Your collection") + " (" + num(totalQty(d.holdings)) + " parts, " + num(d.sets.length) + " sets, " + num(d.locations.length) +
+      "<p>" + (Cloud.active ? "“" + esc(Cloud.current.name) + "”" : "Your collection") + " (" + num(totalQty(Store.entries())) + " parts, " + num(d.sets.length) + " sets, " + num(d.locations.length) +
       (Cloud.active ? " locations) is saved online. Download a backup now and then anyway, in case something is deleted by mistake.</p>"
         : " locations) is saved in this browser only. Clearing browsing data erases it, so download a backup now and then." +
           " A backup file also moves the collection to another computer.</p>") +

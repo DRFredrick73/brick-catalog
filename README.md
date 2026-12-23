@@ -47,10 +47,11 @@ In the web app, the key is saved to your sign-in, or only in that browser if you
 
 1. **Skeleton**: parts list, add a part by hand, storage locations.
 2. **Sets** (this version): add a set by number, importing its full inventory from Rebrickable.
-3. Where things are: one line per part with a breakdown by bin and set, sets kept complete or parted out, bins described in your own words; search the Rebrickable catalog by name or number and pick colors from a grid (done in the web app).
+3. Where things are: one line per part with a breakdown by bin and set, sets kept complete or in pieces, bins described in your own words; search the Rebrickable catalog by name or number and pick colors from a grid (done in the web app).
 4. Identify a part from a photo with Brickognize.
 5. CSV import and export, plus a backup file.
 6. "What can I build": percentage owned and missing parts for any set (done in the web app, under **Can I build it?**).
+7. Sets in pieces: add a set you own without knowing where its pieces are. They count as "not located" until you log them, without counting twice, and you choose which set gets found pieces first (done in the web app).
 
 ## Data
 

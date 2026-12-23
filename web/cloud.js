@@ -8,7 +8,7 @@
 // presence/<uid> holds when a person last used the app. Only the app's owner can read it: the first
 // address in the rules. The app isn't told who that is; it asks for the list and is refused, or not.
 //
-// How parts are stored: every record (part entry, location, set) is one item in the map "r" of one of
+// How parts are stored: every record (part entry, location, set, part a set needs) is one item in the map "r" of one of
 // SHARDS documents, catalog/<id>/shards/00 to 63, picked by the record's id. Opening the app then
 // reads at most 64 documents however many parts there are (the free plan counts documents).
 //
@@ -24,8 +24,9 @@
 
 var Cloud = (function () {
   var SHARDS = 64;
-  var COUNTS = { quantity: true, copies: true };
-  var KINDS = { h: "holdings", l: "locations", s: "sets" };
+  var COUNTS = { quantity: true, copies: true, lost: true };
+  // A page still open on an older version ignores kinds it doesn't know, and leaves them alone.
+  var KINDS = { h: "holdings", l: "locations", s: "sets", n: "needs" };
   var SDK = ["vendor/firebase-app-compat.js", "vendor/firebase-auth-compat.js", "vendor/firebase-firestore-compat.js"];
 
   var config = typeof FIREBASE_CONFIG === "undefined" ? null : FIREBASE_CONFIG;
@@ -209,7 +210,7 @@ var Cloud = (function () {
 
   // ---- Reading ----
   function readSnapshot(snap) {
-    var raw = { holdings: [], locations: [], sets: [] };
+    var raw = { holdings: [], locations: [], sets: [], needs: [] };
     belowZero = {}; leftover = {}; added = {};
     snap.forEach(function (doc) {
       var r = doc.data().r || {};
@@ -232,6 +233,7 @@ var Cloud = (function () {
       return a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : a.id < b.id ? -1 : 1;
     };
     raw.holdings.sort(byAge); raw.sets.sort(byAge);
+    raw.needs.sort(function (a, b) { return a.id < b.id ? -1 : 1; });
     raw.locations.sort(function (a, b) { return a.id < b.id ? -1 : 1; });
     var data = Store.normalize(raw);
     // A location one person deleted while another was putting something there.
@@ -504,7 +506,7 @@ var Cloud = (function () {
   function joinPlan(local, base) {
     var merged = JSON.parse(JSON.stringify(base));
     var plan = { merged: merged, pieces: 0, sets: 0, locations: 0, setsInBoth: 0, different: 0, nothingNew: true };
-    var locationFor = {}, setsBefore = {};
+    var locationFor = {}, setsBefore = {}, skipped = {}, brought = {};
     var name = function (l) { return l.name.trim().toLowerCase(); };
     local.locations.forEach(function (l) {
       var same = merged.locations.find(function (x) { return x.id === l.id; }) ||
@@ -516,11 +518,14 @@ var Cloud = (function () {
     local.sets.forEach(function (s) {
       if (setsBefore[s.setNumber]) {
         if (setsBefore[s.setNumber].id !== s.id) plan.setsInBoth++;
+        skipped[Store.tagOf(s)] = true;
         return;
       }
+      brought[s.id] = true;
       merged.sets.push(Object.assign({}, s, { locationID: locationFor[s.locationID] || null }));
       plan.sets++;
     });
+    local.needs.forEach(function (n) { if (brought[n.setID]) merged.needs.push(Object.assign({}, n)); });
     var byID = {}, loose = {};
     var looseKey = function (h) { return h.locationID + "|" + Store.groupKey(h); };
     merged.holdings.forEach(function (h) {
@@ -529,7 +534,7 @@ var Cloud = (function () {
     });
     local.holdings.forEach(function (h) {
       if (byID[h.id]) { if (byID[h.id].quantity !== h.quantity) plan.different++; return; }
-      if (h.source !== "loose" && setsBefore[h.source]) return;
+      if (skipped[h.source]) return;
       var add = Object.assign({}, h, { locationID: locationFor[h.locationID] || null });
       var same = add.source === "loose" ? loose[looseKey(add)] : null;
       if (same) {

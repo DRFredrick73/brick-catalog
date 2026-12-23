@@ -22,7 +22,11 @@ Milestones are listed in README.md.
 
 ## Data model notes
 - The parts list shows one line per part and color (`Store.groupKey`); each Holding is one place: a location, or inside a complete set.
-- A set is `complete` (its pieces stay with it, `Store.placeOf` says "in set") or `parted` (its pieces are in bins). A part can be in both kinds of place at once.
+- A set is `complete` (its pieces stay with it, `Store.placeOf` says "in set") or `parted`, shown as "In pieces" (the owner has its pieces, mixed in with others).
+- A set in pieces keeps its parts list as `needs` records. Logged pieces are matched with what those sets need, in the owner's set order; what's left is "not located". This is worked out each time (`tally` in `store.js`), never saved. The owner decided that pieces already in bins count toward a set added later.
+  So a part's total is the larger of what's logged and what sets in pieces need, plus what's in complete sets. `web/test/pieces.js` checks that, with the example from the plan.
+- To count or list what's owned, use `Store.entries()`, not `Store.data.holdings`: it includes the "not located" pieces.
+- "Not located" (owned, nobody knows where) isn't "No bin yet" (logged, without a bin).
 - Adding loose parts to a bin that already has that part and color adds to that entry (`Store.addLoose`).
 
 ## Sharing (Google sign-in, Firebase)
@@ -36,7 +40,7 @@ Milestones are listed in README.md.
 
 ## Before pushing web changes
 - Run the end-to-end test: `NODE_PATH=$(npm root -g) node web/test/e2e.js <screenshot folder>`. Every line must be `ok:`.
-  Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?". All are independent, so run them at the same time.
+  Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?", and `web/test/pieces.js` sets in pieces. All are independent, so run them at the same time.
   It mocks Rebrickable (the API host isn't reachable from cloud sessions), so real API behavior is confirmed by the owner.
 - After changing `store.js`, `cloud.js` or `firestore.rules`, also run `web/test/cloud.js` and `web/test/collections.js` (the command is at the top of `cloud.js`). They use Firebase's local emulators, so real Google sign-in is confirmed by the owner.
 - After pushing, check the publish run (`gh run list -R DRFredrick73/brick-catalog -L 1`) and that the site loads.
