@@ -76,10 +76,16 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
   await page.fill('#f-qty', '2'); await page.selectOption('#f-loc', { label: 'Bin 1' });
   await page.screenshot({ path: out + '/42-found.png' });
   await page.click('#part-form button[type=submit]');
-  await page.waitForSelector('#ln-lost');
+  await page.waitForSelector('#ln-count');
   check(/2 of 5 located/.test(await text(page, '#ln-count')), 'back on the line: ' + await text(page, '#ln-count'));
   let total = await page.evaluate(() => Store.entries().reduce((s, h) => s + h.quantity, 0));
-  await page.fill('#ln-lost', '1'); await page.click('#ln-close');
+  check(!(await page.$('#dialog input')) && await text(page, '#ln-lost') === 'Mark as lost…' && await text(page, '#ln-found') === 'Add found pieces', 'the part offers two buttons, and no lost box');
+  await page.click('#ln-lost'); await page.screenshot({ path: out + '/48-lost.png' });
+  await page.fill('#lost-n', '4'); await page.press('#lost-n', 'Enter');
+  check(await page.isVisible('#lost-n'), 'more lost than are missing is refused');
+  await page.fill('#lost-n', '3'); await page.press('#lost-n', 'Enter');
+  check(/2 of 2 located.*3 lost/.test(await text(page, '#dialog-body')) && !(await page.$('#ln-found')), 'all the missing ones lost: nothing left to find');
+  await page.click('#ln-lost'); await page.fill('#lost-n', '1'); await page.click('#lost-form [type=submit]'); await page.click('#ln-close');
   check(await page.evaluate(() => Store.entries().reduce((s, h) => s + h.quantity, 0)) === total - 1 && /1 lost/.test(await text(page, '#set-progress')), 'a lost piece leaves the total');
   await page.evaluate(() => { Store.addLoose({ partNumber: '3062a', partName: 'Old round', colorID: 1, colorName: 'Blue', quantity: 9 }); Store.addLoose({ partNumber: '3023', partName: 'Plate', quantity: 1 }); });
   check((await page.$$('#set-missing .hint')).length === 2 && /4 of 9/.test(await text(page, '#set-progress')), 'an older mold and an unknown color are only suggested');

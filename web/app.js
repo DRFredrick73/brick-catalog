@@ -1234,7 +1234,7 @@
     }).join("");
     openDialog('<div class="part-head">' + img(l.imageURL, "thumb big-thumb") +
       '<div><h2 style="margin:0">' + esc(l.partName) + '</h2><div class="muted">' + swatch(l.colorRGB) + esc(l.partNumber) + " · " + esc(l.colorName) + "</div>" +
-      '<div class="big" id="ln-count">' + num(l.found) + " of " + num(l.want - l.lost) + " located</div><div class=\"muted\">for " + esc(l.set.name) + "</div></div></div>" +
+      '<div class="big" id="ln-count">' + num(l.found) + " of " + num(l.want - l.lost) + " located</div><div class=\"muted\">for " + esc(l.set.name) + (l.lost ? " · " + num(l.lost) + " lost" : "") + "</div></div></div>" +
       (l.from.length ? '<div class="meta">' + gatherTags(l.from.map(function (f) { return Object.assign({}, f.holding, { quantity: f.quantity }); })) + "</div>" : "") +
       possible.map(function (p, i) {
         return '<div class="status-box" style="margin:0"><p>You also have <strong>' + num(p.quantity) + "</strong> of " + swatch(p.colorRGB) + esc(p.partNumber) + " · " +
@@ -1242,20 +1242,11 @@
           "). Could they be this piece?</p><button data-same=\"" + i + '">Yes, count them</button></div>';
       }).join("") +
       (others ? '<div><div class="small muted">Also counted as this piece</div><ul class="plain-list">' + others + "</ul></div>" : "") +
-      '<label>Lost for good<input id="ln-lost" type="number" min="0" max="' + l.want + '" inputmode="numeric" value="' + l.lost + '"></label>' +
-      '<p class="muted small" style="margin:0">Lost pieces leave your total, and the set lists them as lost.</p>' +
-      '<div class="actions"><button id="ln-close">Close</button>' + (l.missing ? '<button class="primary" id="ln-found">I found some</button>' : "") + "</div>",
+      '<div class="actions"><button id="ln-close" style="margin-right:auto">Close</button>' +
+      (l.missing || l.lost ? '<button id="ln-lost">' + (l.lost ? "Change lost pieces…" : "Mark as lost…") + "</button>" : "") +
+      (l.missing ? '<button class="primary" id="ln-found">Add found pieces</button>' : "") + "</div>",
       function (root) {
-        var lostEl = $("#ln-lost", root);
-        // Doesn't redraw the dialog: the next tap may already be on its way to a button here.
-        on(lostEl, "change", function () {
-          var n = Math.max(0, Math.min(l.want, parseInt(lostEl.value, 10) || 0));
-          if (n !== l.lost) Store.setLost(setID, key, n);
-          l = Store.setLines(setID).find(function (x) { return x.key === key; }) || l;
-          lostEl.value = l.lost;
-          $("#ln-count", root).textContent = num(l.found) + " of " + num(l.want - l.lost) + " located";
-          if ($("#ln-found", root)) $("#ln-found", root).hidden = !l.missing;
-        });
+        on($("#ln-lost", root), "click", function () { askLost(l, again); });
         on($("#ln-close", root), "click", closeDialog);
         on($("#ln-found", root), "click", function () {
           editHolding(null, Object.assign({ source: Store.tagOf(l.set), found: num(l.missing) + (l.missing === 1 ? " is" : " are") +
@@ -1269,6 +1260,24 @@
           on(b, "click", function () { Store.acceptPart(setID, key, b.dataset.not, false); again(); });
         });
         (l.missing ? $("#ln-found", root) : $("#ln-close", root)).focus();
+      });
+  }
+  // How many of a set's pieces of one part are lost for good. back: shows the part again.
+  function askLost(l, back) {
+    var most = l.missing + l.lost; // the ones already found can't be lost
+    openDialog("<h2>Lost pieces</h2>" +
+      '<form id="lost-form" style="display:grid;gap:14px"><p style="margin:0">' + esc(l.partName) + " · " + esc(l.colorName) + ", for " + esc(l.set.name) + "</p>" +
+      "<label>How many are lost for good? (up to " + num(most) + ')<input id="lost-n" type="number" min="0" max="' + most +
+      '" inputmode="numeric" value="' + (l.lost || 1) + '"></label>' +
+      '<p class="muted small" style="margin:0">Lost pieces leave your total.' + (l.lost ? " Enter 0 if they turned up." : "") + "</p>" +
+      '<div class="actions"><button type="button" id="lost-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
+      function (root) {
+        on($("#lost-cancel", root), "click", back);
+        on($("#lost-form", root), "submit", function (e) {
+          e.preventDefault();
+          Store.setLost(l.set.id, l.key, Math.max(0, Math.min(most, parseInt($("#lost-n", root).value, 10) || 0)));
+          back();
+        });
       });
   }
 
