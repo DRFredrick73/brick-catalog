@@ -2594,7 +2594,28 @@
     });
   }
 
+  // ---------- New versions ----------
+  // The published page knows its version (.github/build-site.sh). A page that's still open, or that the browser
+  // had kept, asks now and then whether there's a newer one. Refreshing is up to the person: they may be typing.
+  function watchVersion() {
+    var mine = $("meta[name=version]").content, last = 0;
+    if (!mine) return; // not the published one
+    var ask = function () {
+      if (document.hidden || Date.now() - last < 60000) return;
+      last = Date.now();
+      fetch("version.txt?t=" + last, { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : mine; }).then(function (v) {
+        if (v.trim() !== mine) $("#new-version").hidden = false;
+      }).catch(function () { /* offline */ });
+    };
+    on($("#new-version-ok"), "click", function () { location.reload(); });
+    document.addEventListener("visibilitychange", ask);
+    window.addEventListener("focus", ask);
+    setInterval(ask, 5 * 60000);
+    ask();
+  }
+
   // ---------- start ----------
+  watchVersion();
   lookup = newLookup();
   Store.load();
   Store.onChange(function (fromElsewhere) {

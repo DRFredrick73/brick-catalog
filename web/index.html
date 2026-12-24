@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="version" content="">
 <title>Brick Catalog</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -37,6 +38,7 @@
 <!-- Makes the white behind a part's picture see-through, for the pile of pieces on a build list. Not display:none, which would turn it off. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="no-white" color-interpolation-filters="sRGB"><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  -8 -8 -8 0 24"/><feComposite operator="in" in2="SourceAlpha"/></filter></svg>
 <dialog id="dialog"><div id="dialog-body"></div></dialog>
+<div class="new-version" id="new-version" role="status" hidden>A new version of the app is ready. <button id="new-version-ok">Refresh</button></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <footer class="wrap foot">

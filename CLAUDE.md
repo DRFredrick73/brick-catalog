@@ -48,6 +48,7 @@ Milestones are listed in README.md.
   Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?", `web/test/pieces.js` sets in pieces, `web/test/moving.js` moving pieces, adding one part after another, and element numbers, and `web/test/lists.js` build lists. All are independent, so run them at the same time.
   It mocks Rebrickable (the API host isn't reachable from cloud sessions), so real API behavior is confirmed by the owner.
 - After changing `store.js`, `cloud.js` or `firestore.rules`, also run `web/test/cloud.js` and `web/test/collections.js` (the command is at the top of `cloud.js`). They use Firebase's local emulators, so real Google sign-in is confirmed by the owner.
+- `web/test/update.js` checks that a published update arrives with an ordinary refresh. Run it after changing `index.html`'s scripts or `.github/build-site.sh`, which puts the version in their addresses.
 - After pushing, check the publish run (`gh run list -R DRFredrick73/brick-catalog -L 1`) and that the site loads.
 - Keep saved data loading: don't rename localStorage keys (`brickcatalog.v1`, `brickcatalog.settings`) or record fields without converting old data in `Store.normalize`.
 
