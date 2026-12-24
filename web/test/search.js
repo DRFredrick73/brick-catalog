@@ -131,13 +131,21 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
     await page.fill('#find-q', 'red 2x2 brick'); await named(page, 'Brick 2 x 2');
     check(searches.join() === 'brick 2 x 2|4', 'red 2x2 brick is searched as brick 2 x 2, only in red: ' + searches);
     await color(page, 'Red'); check(await shown(page) === '1101', 'part and color fill in by themselves');
-    check((await names(page)).join('|') === 'Brick 2 x 2 Corner|Brick 2 x 2 Round <b>|Brick 2 x 2 x 3|Brick 2 x 2|Duplo Brick 2 x 2|Brick 2 x 2 with Face Print' && await page.inputValue('#find-q') === 'red 2x2 brick' && /3003-4/.test(await page.getAttribute('#a-pic img', 'src')) && (await page.$$eval('.find-row', r => r.every(x => /Red/.test(x.textContent)))), 'the plain brick is chosen whatever the order; then close ones, taller ones, the old mold, Duplo and prints, all in red');
+    check((await names(page)).join('|') === 'Brick 2 x 2|Brick 2 x 2 Corner|Brick 2 x 2 Round <b>|Brick 2 x 2 x 3|Brick 2 x 2|Duplo Brick 2 x 2|Brick 2 x 2 with Face Print' && await page.inputValue('#find-q') === 'red 2x2 brick' && /3003-4/.test(await page.getAttribute('#a-pic img', 'src')) && (await page.$$eval('.find-row', r => r.every(x => /Red/.test(x.textContent)))), 'the plain brick is chosen whatever the order; then close ones, taller ones, the old mold, Duplo and prints, all in red');
     await page.screenshot({ path: out + '/15-words.png' });
-    await page.click('.find-row:has-text("Round")'); await color(page, 'Red');
+    check(!(await page.isVisible('#find-results')) && await text(page, '#find-status') === '', 'once one is chosen, the list is closed and nothing is left of it');
+    const tall = () => page.$eval('dialog', d => d.offsetHeight), height = await tall();
+    await page.click('#find-q'); check(await page.isVisible('#find-results') && await tall() === height && await page.getAttribute('.find-row', 'aria-current') === 'true', 'clicking the field opens it again, over the form');
+    await page.screenshot({ path: out + '/18-drop.png' });
+    await page.keyboard.press('Escape'); check(!(await page.isVisible('#find-results')) && await page.isVisible('#a-form'), 'Escape closes only the list');
+    await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); check(/Corner/.test(await page.evaluate(() => document.activeElement.textContent)), 'the arrow keys work');
+    await page.click('#a-name'); check(!(await page.isVisible('#find-results')), 'going on closes it');
+    await page.click('#a-color'); check(await page.isVisible('#a-colors') && await tall() === height, 'the colors lie over the form too'); await page.screenshot({ path: out + '/19-colors.png' }); await page.click('#a-name'); check(!(await page.isVisible('#a-colors')), 'and close again');
+    await page.click('#find-q'); await page.click('.find-row:has-text("Round")'); await color(page, 'Red');
     check(await text(page, '#a-name') === 'Brick 2 x 2 Round <b>' && await page.inputValue('#find-q') === '3941', 'picking another keeps the color');
     await page.click('#a-cancel');
-    const type = async (words, want, then) => { await page.click('#add-part'); searches.length = 0; await page.fill('#find-q', words); await page.press('#find-q', 'Enter'); await then(); check(searches[0] === want, `“${words}” -> ${searches[0]}`); await page.click('#a-cancel'); };
-    const listed = () => says(page, 'Pick|Not this|other colors');
+    const type = async (words, want, then) => { await page.click('#add-part'); searches.length = 0; await page.fill('#find-q', words); await page.press('#find-q', 'Enter'); await then(); check(searches[0] === want, `“${words}” -> ${searches[0]}`); await page.click('#a-name'); await page.click('#a-cancel'); };
+    const listed = () => page.waitForSelector('.find-row', { state: 'attached' });
     await type('2 by 4 bricks in trans red', 'brick 2 x 4|36', listed);
     await type('dark blue slope', 'slope|272', listed);
     await type('light grey plate 1x2', 'plate 1 x 2|7', listed);
@@ -202,16 +210,16 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
       await page.waitForFunction(() => { const t = document.querySelector('#find-status').textContent; return !/Searching/.test(t) && (t || document.querySelector('#a-name').textContent !== 'No brick selected'); });
       const got = await page.$eval('#a-form', f => f.querySelector('#a-pic img') && f.querySelector('#a-pic img').src.length ? document.querySelector('#a-name').textContent : ''), want = CATALOG.find(c => c[0] === number)[1];
       const list = (await page.$$eval('.find-row .small', e => e.map(x => x.textContent.split(' ·')[0]))).join(' ');
-      check(got === want && (rest === null ? /^3299 3001old|^3001old/.test(list) && !/32000|11120/.test(list) : list === rest), `“${words}” -> ${number} ${got}; then ${list.slice(0, 60)}`);
+      check(got === want && (rest === null ? /^3001 3299 3001old|^3001 3001old/.test(list) && !/32000|11120/.test(list) : list === (number + ' ' + rest).trim()), `“${words}” -> ${number} ${got}; then ${list.slice(0, 60)}`);
       if (words === 'red 2x2 brick') {
-        check((await page.$$eval('.find-row img', i => i.map(x => x.getAttribute('src'))))[0].endsWith('/ldraw/4/2357.png'), 'pictures are in red');
+        check((await page.$$eval('.find-row img', i => i.map(x => x.getAttribute('src'))))[1].endsWith('/ldraw/4/2357.png'), 'pictures are in red');
         await page.screenshot({ path: out + '/17-everyday.png' });
       }
       await page.click('#a-cancel');
     }
     // No drawing in that color: the usual picture
     await page.route('**/ldraw/**', r => r.fulfill({ status: 404, body: '' }));
-    await page.click('#add-part'); await page.fill('#find-q', 'green 2x2 brick');
+    await page.click('#add-part'); await page.fill('#find-q', 'green 2x2 brick'); await named(page, 'Brick 2 x 2'); await page.click('#find-q');
     await page.waitForFunction(() => { const i = document.querySelector('.find-row img'); return i && !/ldraw/.test(i.src); });
     check(true, 'without a red picture, the usual one shows');
     catalog = false;
@@ -232,7 +240,7 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
     await page.evaluate(() => { Store.addLoose({ partNumber: '3023', partName: 'Plate 1 x 2', quantity: 7 }); Store.addLoose({ partNumber: '3024', partName: 'Plate 1 x 2 special', quantity: 7 }); });
     await page.click('#add-part');
     await page.fill('#find-q', 'plate 1x2'); await named(page, 'Plate 1 x 2');
-    check((await names(page)).join() === 'Plate 1 x 2 special', 'without a key: still finds your own parts');
+    check((await names(page)).join() === 'Plate 1 x 2,Plate 1 x 2 special', 'without a key: still finds your own parts');
     await page.fill('#find-q', 'wheel'); await says(page, 'free Rebrickable API key'); check(await page.isVisible('#a-hand'), 'says what to do for others, and lets you add by hand');
   }
 
@@ -240,6 +248,9 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
     const page = await open(file, viewport, 'goodkey');
     await page.click('#add-part');
     await page.fill('#find-q', 'red 2x2 brick'); await color(page, 'Red');
+    await page.click('#find-q');
+    check(await page.evaluate(() => { const r = document.querySelector('#find-results').getBoundingClientRect(); return r.height > 100 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }), name + ': the drop-down fits on the screen');
+    await page.screenshot({ path: out + '/20-' + name + '.png' }); await page.click('#a-name');
     await page.fill('#a-n', '7'); await page.check('#a-known');
     check(!(await page.isVisible('#a-split')), name + ': with only one bin there are no different locations');
     await page.evaluate(() => { Store.addLocation('A bin with quite a long name'); }); await page.uncheck('#a-known');

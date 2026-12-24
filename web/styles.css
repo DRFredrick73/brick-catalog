@@ -394,3 +394,8 @@ ol.list { padding: 0; margin: 0; list-style: none; }
 .a-place > button { padding: 0; }
 .a-place select, .a-place input, .a-place > button { height: 46px; }
 #a-more { justify-self: start; }
+
+/* Drop-downs over the form (placeFloats in app.js) */
+.float { position: fixed; z-index: 5; box-shadow: 0 10px 28px rgba(0,0,0,.22); }
+#find-results.float { padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.find-row[aria-current="true"] { background: light-dark(#EEF3FB, #1E2633); }

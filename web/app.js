@@ -57,6 +57,32 @@
   function closeDialog() { if (dialog.open) dialog.close(); }
   on(dialog, "click", function (e) { if (e.target === dialog) closeDialog(); });
 
+  // Drop-downs (class "float") lie over the form, just below the field that has their id in aria-controls, or above it
+  // when there's no room. They're fixed to the window, so that a short dialog doesn't cut them off.
+  function placeFloats() {
+    $all(".float:not([hidden])", dialogBody).forEach(function (list) {
+      var field = $('[aria-controls="' + list.id + '"]', dialogBody).getBoundingClientRect(), v = window.visualViewport;
+      var top = v ? v.offsetTop : 0, bottom = top + (v ? v.height : innerHeight); // without a tablet's keyboard
+      var below = bottom - field.bottom - 14, above = field.top - top - 14, up = below < 180 && above > below;
+      list.style.left = field.left + "px"; list.style.width = field.width + "px";
+      list.style.maxHeight = Math.max(120, Math.min(340, up ? above : below)) + "px";
+      list.style.top = up ? "auto" : field.bottom + 4 + "px";
+      list.style.bottom = up ? innerHeight - field.top + 4 + "px" : "auto";
+    });
+  }
+  dialog.addEventListener("scroll", placeFloats, true);
+  // A press anywhere else closes them, also one that opened by itself.
+  on(dialog, "pointerdown", function (e) {
+    $all(".float:not([hidden])", dialogBody).forEach(function (list) {
+      var field = $('[aria-controls="' + list.id + '"]', dialogBody);
+      if (list.contains(e.target) || field.parentNode.contains(e.target)) return;
+      list.hidden = true; field.setAttribute("aria-expanded", "false");
+    });
+  });
+  window.addEventListener("resize", placeFloats);
+  if (window.visualViewport) { visualViewport.addEventListener("resize", placeFloats); visualViewport.addEventListener("scroll", placeFloats); }
+  if (window.ResizeObserver) new ResizeObserver(placeFloats).observe(dialog);
+
   // ---------- routing ----------
   function route() {
     var hash = location.hash.replace(/^#/, "") || "parts";
@@ -577,6 +603,7 @@
     var input = $("#find-q", root), box = $("#find-results", root), note = $("#find-status", root);
     var timer = null, run = 0, last = "", form = options || null, asked = { q: "", color: null, hint: "" };
     var found = [], next = null, shown = FIND_STEP;
+    var chosen = null, open = false; // in the form the results are a drop-down: closed once one is chosen
 
     // In the color that was asked for, or the part's usual picture when there's none.
     function picture(p, c) {
@@ -590,19 +617,32 @@
       if (usual) e.target.src = usual; else e.target.style.visibility = "hidden";
     }, true);
 
-    function clear() { run++; last = ""; found = []; next = null; box.innerHTML = ""; note.textContent = ""; }
+    function drop(show) {
+      if (!form) return;
+      open = show;
+      box.hidden = !open || !box.innerHTML || (chosen && found.length === 1 && !next);
+      input.setAttribute("aria-expanded", String(!box.hidden));
+      placeFloats();
+    }
+    function clear() { run++; last = ""; found = []; next = null; chosen = null; box.innerHTML = ""; drop(false); note.textContent = ""; }
     function draw(busy) {
       box.innerHTML = found.slice(0, shown).map(function (p, i) {
         var c = p.color || asked.color;
-        return '<li><button type="button" class="find-row" data-i="' + i + '">' + picture(p, c) +
+        return '<li><button type="button" class="find-row" data-i="' + i + '"' + (p === chosen ? ' aria-current="true"' : "") + ">" + picture(p, c) +
           '<span><span class="name">' + esc(p.name) + '</span><span class="muted small">' + esc(p.partNumber) +
           (c && !p.otherColors ? " · " + swatch(c.rgb) + esc(c.name) : "") + (p.owned ? " · you have " + num(p.owned) : "") + "</span></span></button></li>";
       }).join("") + (!busy && (found.length > shown || next)
         ? '<li><button type="button" id="find-more">Show more</button></li>' : "");
       $all(".find-row", box).forEach(function (b) {
-        on(b, "click", function () { var p = found[+b.dataset.i], a = asked; clear(); input.value = form ? p.partNumber : ""; if (form) last = p.partNumber; pick(p, a); });
+        on(b, "click", function () {
+          var p = found[+b.dataset.i], a = asked;
+          if (form) { chosen = p; input.value = last = p.partNumber; note.textContent = ""; draw(); drop(false); } else { clear(); input.value = ""; }
+          pick(p, a);
+        });
       });
+      drop(open);
       on($("#find-more", box), "click", function () {
+        if (form) input.focus(); // the button is about to go
         shown += FIND_STEP;
         if (found.length >= shown || !next) { draw(); return; }
         load(next);
@@ -660,9 +700,9 @@
       var is = function (p) { return Rebrickable.partRank(p, asked.q) <= 1; };
       var best = Rebrickable.rankParts(found.filter(function (p) { return !p.otherColors && is(p); }), asked.q)[0] || (found.length === 1 ? found[0] : null);
       if (best) {
-        found = found.filter(function (p) { return p !== best; });
         if (/^\d[\w.-]*$/.test(asked.q)) { found = []; next = null; }
-        note.textContent = found.length ? "Not this one? Pick another." : "";
+        chosen = best; open = false;
+        note.textContent = "";
       }
       form.auto(best || null, asked, !found.length && !best);
     }
@@ -672,7 +712,7 @@
       if (q === last) return;
       if (form) form.changed();
       asked = form ? form.read(q) : { q: q, color: null, hint: "" };
-      found = []; next = null; shown = FIND_STEP;
+      found = []; next = null; shown = FIND_STEP; chosen = null; open = document.activeElement === input;
       if (asked.q.length < 2) {
         clear(); last = q;
         if (asked.color) note.textContent = asked.color.name + ", and which part? Like “" + asked.color.name.toLowerCase() + " 2x2 brick”.";
@@ -684,6 +724,21 @@
     }
     on(input, "input", function () { clearTimeout(timer); timer = setTimeout(search, 600); });
     on(input, "keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); search(); } });
+    if (form) {
+      on(input, "click", function () { drop(true); });
+      on(input, "keydown", function (e) {
+        if (e.key === "Escape" && !box.hidden) { e.preventDefault(); drop(false); }
+        if (e.key === "ArrowDown" && found.length) { e.preventDefault(); drop(true); var b = $("button", box); if (b && !box.hidden) b.focus(); }
+      });
+      on(box, "keydown", function (e) {
+        var step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0, rows = $all("button", box);
+        if (step) { e.preventDefault(); (rows[rows.indexOf(document.activeElement) + step] || (step < 0 ? input : rows[rows.length - 1])).focus(); }
+        if (e.key === "Escape") { e.preventDefault(); input.focus(); drop(false); }
+      });
+      on(box, "mousedown", function (e) { e.preventDefault(); }); // keeps the focus in the field
+      var left = function (e) { if (e.relatedTarget !== input && !box.contains(e.relatedTarget)) drop(false); };
+      on(input, "blur", left); on(box, "focusout", left);
+    }
     return { search: search, again: function () { if (last && /[a-z]{3}/i.test(last)) { last = ""; search(); } }, settled: function (text) { clearTimeout(timer); input.value = last = text; } };
   }
 
@@ -707,11 +762,11 @@
       (o.found ? '<p style="margin:0" id="a-found">' + esc(o.found) + "</p>" : "") +
       '<form id="a-form" autocomplete="off"><div class="a-pic" id="a-pic"></div>' +
       (fixed ? '<p class="muted" id="a-fixed"></p>' :
-        '<div><label>Element ID<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="3001"></label>' +
-        '<p class="muted small" id="find-status" role="status"></p><ul id="find-results"></ul>' +
+        '<div><label>Element ID<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="3001" role="combobox" aria-expanded="false" aria-controls="find-results"></label>' +
+        '<p class="muted small" id="find-status" role="status"></p><ul id="find-results" class="float" hidden></ul>' +
         '<button type="button" id="a-hand" hidden>Add it by hand</button><label id="a-hand-box" hidden>Name<input id="a-hand-name" placeholder="Brick 2 x 4"></label></div>' +
         '<div id="a-step-color" hidden><label for="a-color">Color</label><div class="a-combo" id="a-combo"><span id="a-swatch"></span><input id="a-color" role="combobox" aria-expanded="false" aria-controls="a-colors" autocomplete="off" spellcheck="false" placeholder="Red">' +
-        '<button type="button" id="a-open" tabindex="-1" aria-label="Show the colors">▾</button></div><ul class="a-list" id="a-colors" role="listbox" aria-label="Colors" hidden></ul>' +
+        '<button type="button" id="a-open" tabindex="-1" aria-label="Show the colors">▾</button></div><ul class="a-list float" id="a-colors" role="listbox" aria-label="Colors" hidden></ul>' +
         '<p class="small" id="a-color-note" role="status"></p></div>') +
       '<div id="a-step-n" hidden><label>Quantity<input id="a-n" type="number" min="1" max="100000" inputmode="numeric"></label>' +
       '<div class="a-checks"><label class="check"><input type="checkbox" id="a-known"> Location known</label><label class="check" id="a-split-box"><input type="checkbox" id="a-split"> In Different Locations</label></div>' +
@@ -744,6 +799,7 @@
         $("#a-step-n", root).hidden = $("#a-save", root).hidden = !ready;
         if ($("#a-other", root)) $("#a-other", root).hidden = !ready;
         drawPlaces();
+        placeFloats();
       }
 
       // ---- Color: only the ones this part comes in
@@ -760,6 +816,7 @@
         }).join("") + (word ? "" : '<li><button type="button" role="option" tabindex="-1" data-i="none" aria-selected="' + (st.color === null) + '"><span class="no-color">?</span><span>Not sure</span></button></li>');
         ul.hidden = !open || loading || !ul.innerHTML;
         colorEl.setAttribute("aria-expanded", String(!ul.hidden));
+        placeFloats();
       }
       function noteColor(html) { $("#a-color-note", root).innerHTML = html || ""; }
       function setColor(c) {
