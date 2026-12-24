@@ -34,6 +34,8 @@
   <p class="loading">Loading your collection…</p>
 </main>
 
+<!-- Makes the white behind a part's picture see-through, for the pile of pieces on a build list. Not display:none, which would turn it off. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="no-white" color-interpolation-filters="sRGB"><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  -8 -8 -8 0 24"/><feComposite operator="in" in2="SourceAlpha"/></filter></svg>
 <dialog id="dialog"><div id="dialog-body"></div></dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

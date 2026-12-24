@@ -115,6 +115,9 @@ const attempt = (page, code) => page.evaluate(code => new Function('db', 'V', 'r
   await bro.evaluate(id => { Store.addWants(id, [], { setNumber: '1-1', name: 'Set 1-1' }); }, listID);
   await dan.waitForFunction(id => Store.listSets(id).find(s => s.setNumber === '1-1').copies === 2, listID);
   check(true, 'two people adding a set each: both see both');
+  await dan.evaluate(id => Store.updateList(id, { picture: 'data:image/jpeg;base64,' + 'A'.repeat(59000) }), listID);
+  await bro.waitForFunction(id => Store.list(id).picture.length > 59000 && document.querySelector('.collage.own'), listID);
+  check(true, 'a picture of your own reaches the others');
   await bro.evaluate(id => Store.deleteList(id), listID);
   await dan.waitForFunction(() => !Store.data.lists.length && !Store.data.wants.length && !Store.data.listSets.length && /List not found/.test(document.querySelector('#main').textContent));
   check(await qty(dan, '3001') === 15, 'deleting it leaves the parts alone');

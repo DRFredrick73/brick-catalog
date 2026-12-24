@@ -139,6 +139,8 @@ var Store = (function () {
       var list = {
         id: l.id || uid(), name: String(l.name || "Unnamed list"), notes: String(l.notes || ""),
         setNumber: String(l.setNumber || ""), imageURL: String(l.imageURL || ""),
+        // The picture its owner chose, as a web address or the picture itself (data:). "" for the automatic one.
+        picture: /^(https:\/\/|data:image\/)/.test(l.picture) ? l.picture : "",
         copies: Math.max(1, parseInt(l.copies, 10) || 1),
         anyColor: !!l.anyColor, useSets: !!l.useSets,
         // Other online collections it also looks in: their ids, one per line.
@@ -821,8 +823,14 @@ var Store = (function () {
       data.listSets = data.listSets.filter(function (s) { return s !== set; });
       if (list.setNumber === setNumber) { list.setNumber = ""; list.imageURL = ""; }
     }
+    dropPicture(list);
     save();
     return true;
+  }
+  // A chosen picture of a set or piece goes when that set or piece does. An uploaded one stays.
+  function dropPicture(list) {
+    var from = listSets(list.id).concat(wantsOf(list.id));
+    if (list.picture.indexOf("data:image/jpeg") !== 0 && !from.some(function (x) { return x.imageURL === list.picture; })) list.picture = "";
   }
   function putListSet(list, set, lines) {
     var had = listSets(list.id).find(function (s) { return s.setNumber === set.setNumber; });
@@ -875,6 +883,7 @@ var Store = (function () {
     var w = wantsOf(id).find(function (x) { return groupKey(x) === key; });
     if (!w) return;
     if (quantity > 0) w.quantity = quantity; else data.wants = data.wants.filter(function (x) { return x !== w; });
+    dropPicture(listByID(id));
     save();
   }
 

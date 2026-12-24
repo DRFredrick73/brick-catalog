@@ -151,7 +151,7 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   await page.click('#tabs a[href="#lists"]'); await page.click('#new-list'); await page.fill('#nl-name', 'Many sets'); await page.fill('#nl-number', '500'); await page.click('#nl-ok'); await page.click('#ps-ok'); await page.waitForSelector('#want-list');
   check((await page.$$('.collage.n1 img')).length === 1 && (await page.$$('#list-sets li')).length === 1, 'one set: its own picture, and its name');
   const addSet = async n => { await page.click('#l-add'); await page.fill('#nl-number', n); await page.click('#nl-ok'); await page.click('#ps-ok'); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
-  for (const [n, count] of [['501', 2], ['502', 3], ['502', 3], ['503', 4], ['504', 4]]) {
+  for (const [n, count] of [['501', 2], ['502', 3], ['502', 3], ['503', 4], ['504', 5]]) {
     await addSet(n); check((await page.$$(`.collage.n${count} img`)).length === count, `with set ${n}: ${count} pictures`);
     if (count > 1) await (await page.$('.detail')).screenshot({ path: `${out}/66-collage-${n}.png` });
   }
@@ -182,6 +182,54 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   await page.screenshot({ path: out + '/67-cards.png' });
   await page.evaluate(m => { location.hash = m; }, many); await page.click('#l-delete'); await page.click('#cf-ok');
   check(await page.evaluate(m => !Store.data.listSets.some(s => '#list-' + s.listID === m), many), 'they go with the list');
+  // Up to nine sets in the picture
+  const ten = await page.evaluate(() => {
+    const pic = i => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 60"><rect x="8" y="12" width="64" height="38" fill="hsl(${i * 36},70%,50%)"/></svg>`);
+    const l = Store.addList({ name: 'Ten' }, []), counts = [];
+    location.hash = 'list-' + l.id;
+    for (let i = 0; i < 10; i++) Store.addWants(l.id, [], { setNumber: 'n' + i, name: 'N' + i, imageURL: pic(i) });
+    return l.id;
+  });
+  for (const n of [9, 8, 7, 6, 5]) {
+    await page.waitForSelector('.collage.n' + n);
+    const boxes = await page.$$eval('.collage img', v => { const c = v[0].parentNode.getBoundingClientRect(); return { n: v.length, area: v.reduce((s, x) => { const b = x.getBoundingClientRect(); return s + b.width * b.height; }, 0) / c.width / c.height }; });
+    check(boxes.n === n && boxes.area > 0.95 && boxes.area <= 1, `${n} sets fill the picture without gaps: ${boxes.area.toFixed(2)}`);
+    await (await page.$('.collage')).screenshot({ path: `${out}/70-nine-${n}.png` });
+    await page.evaluate(([id, last]) => { if (last === 9) Store.removeListSet(id, 'n9', 1); Store.removeListSet(id, 'n' + (last - 1), 1); }, [ten, n]);
+  }
+
+  // A pile of pieces, for lists without sets
+  await page.evaluate(() => {
+    const brick = c => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100">${c === '#0055BF' ? '' : '<rect width="100" height="100" fill="#fff"/>'}<g stroke="#333" stroke-width="1" fill="${c}"><path d="M12 42 60 28 90 44 42 60Z"/><path d="M12 42V64L42 82V60Z"/><path d="M42 60 90 44V66L42 82Z"/><ellipse cx="38" cy="41" rx="8" ry="4"/><ellipse cx="62" cy="43" rx="8" ry="4"/></g></svg>`);
+    const all = [['Red', 4, 'C91A09'], ['Blue', 1, '0055BF'], ['Yellow', 14, 'F2CD37'], ['White', 15, 'FFFFFF'], ['Black', 0, '05131D'], ['Green', 2, '237841']];
+    window.wantsFor = (n, each) => all.slice(0, n).map(([c, id, rgb], i) => ({ partNumber: '300' + i, partName: c + ' brick', colorID: id, colorName: c, colorRGB: rgb, imageURL: brick('#' + rgb), quantity: each }));
+    const l = Store.addList({ name: 'Pieces' }, wantsFor(1, 1)); location.hash = 'list-' + l.id;
+  });
+  await page.waitForSelector('.collage.pile'); check((await page.$$('.pile img')).length === 1, 'one piece: a pile of one');
+  const grow = async (kinds, each, want) => { await page.evaluate(([k, e]) => Store.addWants(location.hash.slice(6), wantsFor(k, e)), [kinds, each]); check((await page.$$('.pile img')).length === want, 'the pile grows with the list: ' + want); await (await page.$('.collage')).screenshot({ path: `${out}/71-pile-${want}.png` }); };
+  await grow(2, 1, 3); await grow(3, 1, 6); await grow(6, 5, 14);
+  const shot = () => page.$$eval('.pile img', v => v.map(x => x.getAttribute('style')).join());
+  const was = await shot(); await page.reload(); check(await shot() === was, 'the same list always gives the same pile');
+  // White is taken out: a corner of a picture lying over another one must not hide it
+  const white = await page.evaluate(() => { const f = document.querySelector('#no-white feColorMatrix').getAttribute('values').trim().split(/[\s,]+/).map(Number).slice(15); const a = (r, g, b) => Math.max(0, Math.min(1, f[0] * r + f[1] * g + f[2] * b + f[3] + f[4])); return [a(1, 1, 1), a(.79, .1, .04), a(.95, .8, .22), a(.9, .9, .9)].join(); });
+  check(white === '0,1,1,1', 'white goes, colors stay: ' + white);
+
+  // Choosing a picture
+  await page.click('#l-picture'); await page.screenshot({ path: out + '/72-choose.png' });
+  await page.click('.pic-grid [aria-label="Blue brick"]');
+  check((await page.$$('.detail .collage.n1 img')).length === 1 && !(await page.$('.detail .pile')), 'one piece of the list as its picture');
+  await page.click('#want-list .row:has-text("Blue brick")'); await page.click('#w-remove'); check(!!(await page.$('.detail .pile')), 'it goes when that piece does');
+  await page.click('#l-picture'); await page.setInputFiles('#pc-file', { name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('nope') });
+  await page.waitForSelector('#pc-status.error'); check(true, "a file that isn't a picture is explained");
+  const noisy = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const x = c.getContext('2d'); for (let i = 0; i < 30000; i++) { x.fillStyle = `hsl(${i * 7 % 360},80%,50%)`; x.fillRect(i * 37 % 1600, i * 91 % 1200, 14, 14); } return c.toDataURL('image/png').split(',')[1]; });
+  await page.setInputFiles('#pc-file', { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(noisy, 'base64') }); await page.waitForSelector('.collage.own');
+  const own = await page.evaluate(async () => { const p = Store.list(location.hash.slice(6)).picture, i = new Image(); i.src = p; await i.decode(); return [p.slice(0, 23), p.length, i.width, (i.width / i.height).toFixed(2)]; });
+  check(own[0] === 'data:image/jpeg;base64,' && own[1] <= 60000 && own[2] >= 180 && own[3] === '1.33', 'a big detailed photo is made small enough to save: ' + own.slice(1));
+  await page.screenshot({ path: out + '/73-own.png' });
+  await page.reload(); check(!!(await page.$('.collage.own')), 'and is kept');
+  await page.click('#l-picture'); await page.click('#pc-auto'); check(!!(await page.$('.detail .pile')), 'back to the automatic one');
+  check(await page.evaluate(() => Store.normalize({ lists: [{ id: 'q', picture: 'javascript:1' }] }).lists[0].picture) === '', 'only pictures are accepted');
+  await page.click('#tabs a[href="#lists"]'); await page.waitForSelector('.card'); await page.screenshot({ path: out + '/74-cards.png' });
   // A list from before sets were remembered, and a set added to it
   const old = await page.evaluate(() => {
     const d = { lists: [{ id: 'old', name: 'Old', setNumber: '500-1', imageURL: 'data:,' }], wants: [] }; Store.importJSON(JSON.stringify(Object.assign({ holdings: [] }, d)));

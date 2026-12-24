@@ -294,14 +294,30 @@ button.stat[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 
 #collections { margin-bottom: 18px; }
 @media (max-width: 700px) { #collections .row { grid-template-columns: 1fr; } #collections .row .bar { justify-content: flex-start; } }
 
-/* Build lists: one picture made of up to four sets, and the sets themselves */
+/* Build lists: one picture made of up to nine sets, or a pile of pieces, and the sets themselves */
 .collage { display: grid; gap: 2px; background: #fff; overflow: hidden; align-self: start; border-radius: 12px; aspect-ratio: 4 / 3; }
 .collage img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; background: #fff; border-radius: 0; }
 .collage.n2, .collage.n3, .collage.n4 { grid-template-columns: 1fr 1fr; background: var(--line); }
 .collage.n3, .collage.n4 { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
 .collage.n3 img:first-child { grid-row: 1 / 3; }
+/* Five and up: rows of three, starting with rows of two when it doesn't divide by three. */
+.collage.n5, .collage.n6, .collage.n7, .collage.n8, .collage.n9 { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); background: var(--line); }
+.collage img { grid-column: auto; }
+.collage.n5 img, .collage.n6 img, .collage.n7 img, .collage.n8 img, .collage.n9 img { grid-column: span 2; }
+.collage.n5 img:nth-child(-n+2), .collage.n7 img:nth-child(-n+4), .collage.n8 img:nth-child(-n+2) { grid-column: span 3; }
+.collage.pile > div { position: relative; height: 100%; aspect-ratio: 4 / 3; max-width: 100%; margin: 0 auto; }
+.collage.pile img { position: absolute; height: auto; aspect-ratio: 1; background: none; }
+.card .collage.own img { object-fit: cover; }
+.pic-top { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 16px; align-items: center; }
+.pic-auto { display: grid; gap: 6px; padding: 6px; height: auto; }
+.pic-auto .collage { border-radius: 8px; width: 100%; }
+.pic-auto .noimg { place-items: center; color: #888; }
+.pic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; margin-top: 8px; max-height: 260px; overflow: auto; padding: 3px; }
+.pic-grid button { padding: 6px; height: auto; display: grid; place-items: center; }
+.pic-auto[aria-pressed="true"], .pic-grid button[aria-pressed="true"] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+@media (max-width: 480px) { .pic-top { grid-template-columns: 1fr; } }
 .card .collage { height: 160px; border-radius: 0; aspect-ratio: auto; }
-.card .collage img { height: 100%; }
+.card .collage:not(.pile) img { height: 100%; }
 .list-sets { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 20px; }
 .list-sets li { display: flex; align-items: center; gap: 10px; }
 .list-sets li > span { display: grid; }

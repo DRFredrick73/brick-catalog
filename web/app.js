@@ -1550,7 +1550,7 @@
       (lists.length ? '<div class="cards">' + lists.map(function (l) {
         var t = Store.sumRows(listRows(l, items)), sets = Store.listSets(l.id);
         return '<button class="card" data-id="' + esc(l.id) + '">' +
-          (collage(sets) || '<div class="noimg">no picture</div>') +
+          (cover(l) || '<div class="noimg">no picture</div>') +
           '<div class="body"><strong>' + esc(l.name) + "</strong>" + (sets.length > 1 ? '<span class="muted small">' + num(sets.length) + " sets</span>" : "") + (l.copies > 1 ? '<span class="copies">×' + l.copies + "</span>" : "") +
           (t.need ? '<span class="muted small">You have ' + num(t.need - t.buy) + " of " + countOf(t.need, "piece") + "</span>" + ownedBar(t) +
             '<span class="small">' + (t.buy ? countOf(t.buy, "piece") + " to buy" : "Nothing to buy") + "</span>" : '<span class="muted small">No parts yet</span>') +
@@ -1559,9 +1559,57 @@
     on($("#new-list"), "click", function () { addToList(null); });
     $all(".card").forEach(function (c) { on(c, "click", function () { location.hash = "list-" + c.dataset.id; }); });
   }
-  // One picture for a list: its set's, or the first four sets' side by side. "" when none has one.
+  // A list's picture: the one its owner chose, or its sets', or without any sets a pile of its pieces.
+  function cover(list) {
+    if (list.picture) return '<div class="collage n1' + (list.picture.indexOf("data:image/jpeg") ? "" : " own") + '"><img alt="" src="' + esc(list.picture) + '" onerror="this.style.visibility=\'hidden\'"></div>';
+    return autoCover(list);
+  }
+  function autoCover(list) {
+    var sets = Store.listSets(list.id);
+    return sets.length ? collage(sets) : pile(Store.listLines(list));
+  }
+  // Pieces of a list in a heap: one of each kind, the most needed first, then more of them, up to PILE.
+  // The same list always gives the same heap. "" when no piece has a picture.
+  var PILE = 14;
+  function pile(lines) {
+    var kinds = lines.filter(function (l) { return l.imageURL; }).sort(function (a, b) { return b.need - a.need || (a.key < b.key ? -1 : 1); });
+    var picked = [];
+    for (var round = 0, before = -1; picked.length < PILE && picked.length !== before; round++) {
+      before = picked.length;
+      kinds.forEach(function (l) { if (l.need > round && picked.length < PILE) picked.push({ line: l, chance: scatter(l.key + round) }); });
+    }
+    if (!picked.length) return "";
+    // Shuffled, but with very light pieces at the bottom of the heap: taking the white out of a picture can leave
+    // holes in a white piece, and there they show the white behind it.
+    picked.sort(function (a, b) { return isLight(b.line) - isLight(a.line) || a.chance - b.chance; });
+    var base = 1;
+    while (base * (base + 1) / 2 < picked.length) base++;
+    var size = [70, 50, 40, 34, 28][base - 1], row = 0, at = 0;
+    return '<div class="collage pile"><div>' + picked.map(function (p) {
+      if (at === base - row) { row++; at = 0; }
+      var inRow = Math.min(base - row, picked.length - rowStart(base, row)), more = scatter(p.line.key + "x" + p.chance);
+      var x = 50 + (at - (inRow - 1) / 2) * size * 0.55 + (p.chance - 0.5) * size * 0.12;
+      var y = 100 - size * 0.67 - row * size * 0.53 + (more - 0.5) * size * 0.12;
+      at++;
+      return '<img loading="lazy" alt="" src="' + esc(p.line.imageURL) + '" onerror="this.style.visibility=\'hidden\'" style="width:' + size + "%;left:" + x.toFixed(1) + "%;top:" + y.toFixed(1) +
+        "%;transform:translate(-50%,-50%) rotate(" + Math.round((more - 0.5) * 70) + 'deg);filter:url(#no-white) drop-shadow(0 1px 2px rgba(0,0,0,.35))">';
+    }).join("") + "</div></div>";
+  }
+  function rowStart(base, row) { return row * base - row * (row - 1) / 2; }
+  // A number from 0 to 1 that looks random, but is always the same for the same text.
+  function scatter(text) {
+    var h = 2166136261;
+    for (var i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    h = Math.imul(h ^ h >>> 15, 2246822507);
+    return ((h ^ h >>> 13) >>> 0) / 4294967296;
+  }
+  function isLight(part) {
+    var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(part.colorRGB || "");
+    return m && Math.min(parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)) > 215 ? 1 : 0;
+  }
+  // The first nine sets' pictures side by side. "" when none has one.
   function collage(sets) {
-    var pics = sets.filter(function (s) { return s.imageURL; }).slice(0, 4);
+    var pics = sets.filter(function (s) { return s.imageURL; }).slice(0, 9);
     return pics.length ? '<div class="collage n' + pics.length + '">' + pics.map(function (s) {
       return '<img loading="lazy" alt="" src="' + esc(s.imageURL) + '" onerror="this.style.visibility=\'hidden\'">';
     }).join("") + "</div>" : "";
@@ -1622,7 +1670,7 @@
     var also = elsewhere(list), hidden = Cloud.active ? also.filter(function (x) { return !projectName(x); }).length : 0;
     var busy = also.filter(function (x) { return peeks[x] && peeks[x].busy && !peeks[x].ready; });
     var failed = also.filter(function (x) { return peeks[x] && peeks[x].failed; });
-    var sets = Store.listSets(id), picture = collage(sets);
+    var sets = Store.listSets(id), picture = cover(list);
     var completes = list.useSets || items.some(function (i) { return i.kind === "set" && (!i.coll || also.indexOf(i.coll) >= 0); });
     main.innerHTML = '<p><a href="#lists">← Build lists</a></p><div class="' + (picture ? "detail" : "") + '">' + picture + "<div><h1>" + esc(list.name) + "</h1>" +
       (sets.length ? '<ul class="list-sets" id="list-sets" aria-label="Sets in this list">' + sets.map(function (s) {
@@ -1642,7 +1690,7 @@
       (failed.length ? '<p class="error small">Couldn\'t look in ' + esc(failed.map(projectName).join(", ")) + " just now, so the numbers may be low or out of date.</p>" : "") +
       (hidden ? '<p class="muted small">This list also looks in ' + countOf(hidden, "collection") + " you aren't in, so other people may see more pieces here.</p>" : "") +
       '<div class="bar"><button class="primary" id="l-add">Add parts</button>' + (t.buy ? '<button id="l-file">Download what to buy</button>' : "") +
-      '<button id="l-edit">Edit</button><button class="danger" id="l-delete">Delete list…</button></div></div></div>' +
+      '<button id="l-edit">Edit</button><button id="l-picture">Picture…</button><button class="danger" id="l-delete">Delete list…</button></div></div></div>' +
       (rows.length ? '<div class="stats" id="list-stats">' +
         tile("", "Needed", t.need, countOf(rows.length, "kind")) + tile("bin", "In bins", t.bin, "ready to gather") +
         tile("unlocated", "Not located", t.unlocated, "yours, still to find") +
@@ -1666,6 +1714,7 @@
     on($("#l-add"), "click", function () { addToList(id); });
     on($("#l-file"), "click", function () { downloadToBuy(list.name, rows); });
     on($("#l-edit"), "click", function () { editList(id); });
+    on($("#l-picture"), "click", function () { choosePicture(id); });
     on($("#l-delete"), "click", function () {
       confirmDialog("Delete " + list.name + "?", "Only the list goes. Your pieces stay as they are.", "Delete list", function () { location.hash = "lists"; Store.deleteList(id); });
     });
@@ -1748,6 +1797,67 @@
   function downloadToBuy(name, rows) {
     var lines = rows.filter(function (r) { return r.buy; }).map(function (r) { return { partNumber: r.line.partNumber, colorID: r.line.colorID, quantity: r.buy }; });
     downloadFile(name.replace(/[\\/:*?"<>|]+/g, " ").trim() + " - to buy.csv", Rebrickable.writePartsFile(lines), "text/csv");
+  }
+
+  // A picture for a list: the automatic one, one of its sets or pieces, or an upload.
+  function choosePicture(id) {
+    var list = Store.list(id), seen = {};
+    if (!list) return;
+    var pics = Store.listSets(id).concat(Store.listLines(list).sort(function (a, b) { return b.need - a.need; })).filter(function (x) {
+      if (!x.imageURL || seen[x.imageURL]) return false;
+      return seen[x.imageURL] = true;
+    }).slice(0, 60);
+    var auto = autoCover(list);
+    openDialog("<h2>Picture for " + esc(list.name) + "</h2>" +
+      '<div class="pic-top"><button type="button" class="pic-auto" id="pc-auto" aria-pressed="' + !list.picture + '">' + (auto || '<span class="collage noimg">no picture</span>') + "<span>Automatic</span></button>" +
+      '<div><label>Your own picture<input type="file" id="pc-file" accept="image/*"></label><p class="muted small" style="margin:6px 0 0">A photo, a sketch, or a screenshot of what you\'re building. ' +
+      (Cloud.active ? "Everyone in this collection sees it." : "It's saved with the list.") + "</p></div></div>" +
+      '<p id="pc-status" role="status" style="margin:0" hidden></p>' +
+      (pics.length ? '<div><strong>Or one from the list</strong><div class="pic-grid">' + pics.map(function (x, i) {
+        return '<button type="button" data-pic="' + i + '" title="' + esc(x.name || x.partName) + '" aria-label="' + esc(x.name || x.partName) + '" aria-pressed="' + (x.imageURL === list.picture) + '">' + img(x.imageURL, "thumb") + "</button>";
+      }).join("") + "</div></div>" : "") +
+      '<div class="actions"><button id="pc-cancel">Cancel</button></div>', function (root) {
+      var closed = false;
+      var use = function (picture) { closeDialog(); Store.updateList(id, { picture: picture }); };
+      dialog.addEventListener("close", function () { closed = true; }, { once: true });
+      on($("#pc-cancel", root), "click", closeDialog);
+      on($("#pc-auto", root), "click", function () { use(""); });
+      $all("[data-pic]", root).forEach(function (b) { on(b, "click", function () { use(pics[+b.dataset.pic].imageURL); }); });
+      on($("#pc-file", root), "change", function (e) {
+        var file = e.target.files[0], s = $("#pc-status", root);
+        if (!file) return;
+        s.hidden = false; s.className = "muted"; s.textContent = "Getting the picture ready…";
+        shrinkPicture(file).then(function (data) { if (!closed) use(data); }, function () {
+          s.className = "error"; s.textContent = "This file couldn't be opened as a picture. Try a JPG or PNG.";
+          e.target.value = "";
+        });
+      });
+    });
+  }
+  // A picture file as a small JPEG in text form. It's saved among the collection's parts, where an online
+  // document holds at most 1 MB and is sent again with each change in it, so it's kept under 60,000 characters.
+  function shrinkPicture(file) {
+    var url = URL.createObjectURL(file);
+    return new Promise(function (resolve, reject) {
+      var pic = new Image();
+      pic.onload = function () { resolve(pic); };
+      pic.onerror = reject;
+      pic.src = url;
+    }).then(function (pic) {
+      var w = pic.naturalWidth || 640, h = pic.naturalHeight || 480, canvas = document.createElement("canvas"), out = "";
+      for (var side = 720; side >= 180; side *= 0.75) {
+        var scale = Math.min(1, side / Math.max(w, h)), ctx = canvas.getContext("2d");
+        canvas.width = Math.max(1, Math.round(w * scale)); canvas.height = Math.max(1, Math.round(h * scale));
+        ctx.fillStyle = "#fff"; // behind see-through pictures
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(pic, 0, 0, canvas.width, canvas.height);
+        for (var quality = 0.85; quality > 0.5; quality -= 0.15) {
+          out = canvas.toDataURL("image/jpeg", quality);
+          if (out.length <= 60000) return out;
+        }
+      }
+      return out;
+    }).finally(function () { URL.revokeObjectURL(url); });
   }
 
   function editList(id) {
