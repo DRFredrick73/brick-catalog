@@ -5,7 +5,7 @@
 # version.txt is how an open page finds out that there's a newer one (watchVersion in app.js).
 set -e
 mkdir -p "$1"
-cp web/*.html web/*.js web/*.css "$1"
+cp web/*.html web/*.js web/*.css web/*.svg web/*.png "$1"
 cp -r web/vendor "$1"
 sed -E -e "s#(src|href)=\"([a-z-]+\.(js|css))\"#\1=\"\2?v=$2\"#" -e "s#name=\"version\" content=\"\"#name=\"version\" content=\"$2\"#" web/index.html > "$1/index.html"
 echo "$2" > "$1/version.txt"
