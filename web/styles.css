@@ -318,12 +318,22 @@ button.stat[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 
 @media (max-width: 480px) { .pic-top { grid-template-columns: 1fr; } }
 .card .collage { height: 160px; border-radius: 0; aspect-ratio: auto; }
 .card .collage:not(.pile) img { height: 100%; }
-.list-sets { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 20px; }
-.list-sets li { display: flex; align-items: center; gap: 10px; }
-.list-sets li > span { display: grid; }
-.list-sets button { min-height: 36px; padding: 0 10px; font-size: 14px; }
+.list-sets { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.set-item { position: relative; }
+.set-thumb { padding: 0; min-height: 0; height: auto; border: 0; background: none; border-radius: 8px; display: block; position: relative; }
+.set-thumb .thumb { display: block; }
+.set-thumb .thumb.empty { display: grid; }
+.set-thumb:hover .thumb, .set-thumb[aria-expanded="true"] .thumb { border-color: var(--blue); }
+.set-n { position: absolute; right: -4px; bottom: -4px; background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 99px; }
+/* The see-through edge joins the menu to its picture, so the mouse can cross without closing it. */
+.set-menu { position: absolute; left: 0; top: 100%; z-index: 5; width: 250px; display: grid; gap: 10px; padding: 14px; border: solid transparent; border-width: 6px 0 0;
+  background: var(--panel) padding-box; border-radius: 12px; filter: drop-shadow(0 0 1px var(--muted)) drop-shadow(0 6px 16px rgba(0,0,0,.25)); }
+.set-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.edit-sets { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; max-height: 300px; overflow: auto; }
+.edit-sets li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 3px; }
+@media (max-width: 560px) { .edit-sets li { grid-template-columns: auto minmax(0, 1fr); } .edit-sets .set-controls { grid-column: 1 / -1; } }
 .set-pic { width: 100%; max-height: 240px; object-fit: contain; background: #fff; border-radius: 10px; }
-.list-sets .thumb { width: 44px; height: 44px; }
+.edit-sets .thumb { width: 44px; height: 44px; }
 
 /* Sets in pieces */
 .order-row { grid-template-columns: 28px 1fr auto; cursor: default; }

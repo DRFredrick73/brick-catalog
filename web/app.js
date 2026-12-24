@@ -79,7 +79,7 @@
       default: return renderParts();
     }
   }
-  window.addEventListener("hashchange", function () { route(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
+  window.addEventListener("hashchange", function () { listState.menu = ""; route(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
 
   // ---------- Where pieces are ----------
   // A short name for where an entry's pieces are: a location, inside a complete set, or not located.
@@ -1503,7 +1503,7 @@
 
   // ---------- Build lists ----------
   // Something to build, or wish for: which of its parts are here, where, and which are left to buy.
-  var listState = { id: "", show: "", shown: PAGE };
+  var listState = { id: "", show: "", shown: PAGE, menu: "" };
 
   // Other collections that lists look in, read once and kept for a while: { <id>: { items, at, busy, failed } }.
   var peeks = {}, PEEK_AGE = 2 * 60000;
@@ -1655,7 +1655,7 @@
   function renderList(id) {
     var list = Store.list(id);
     if (!list) { main.innerHTML = '<div class="empty-state"><h1>List not found</h1><p><a href="#lists">Back to build lists</a></p></div>'; return; }
-    if (listState.id !== id) listState = { id: id, show: "", shown: PAGE };
+    if (listState.id !== id) listState = { id: id, show: "", shown: PAGE, menu: "" };
     // Every list's collections: another list may count on the same pieces.
     var items = stockFor(Store.data.lists), rows = listRows(list, items).sort(byColorName), t = Store.sumRows(rows);
     var clashes = Store.sharedParts(id, items), clashing = rows.filter(function (r) { return clashes[r.line.key]; }).length;
@@ -1674,7 +1674,9 @@
     var completes = list.useSets || items.some(function (i) { return i.kind === "set" && (!i.coll || also.indexOf(i.coll) >= 0); });
     main.innerHTML = '<p><a href="#lists">← Build lists</a></p><div class="' + (picture ? "detail" : "") + '">' + picture + "<div><h1>" + esc(list.name) + "</h1>" +
       (sets.length ? '<ul class="list-sets" id="list-sets" aria-label="Sets in this list">' + sets.map(function (s) {
-        return "<li>" + img(s.imageURL, "thumb") + '<span><strong>' + esc(s.name) + (s.copies > 1 ? " ×" + s.copies : "") + '</strong><span class="muted small">' + esc(s.setNumber) + '</span></span><button data-remove-set="' + esc(s.setNumber) + '" aria-label="Remove ' + esc(s.name) + '">Remove…</button></li>';
+        return '<li class="set-item" data-set="' + esc(s.setNumber) + '"><button class="set-thumb" aria-haspopup="true" aria-expanded="false" aria-label="' + esc(s.name) + (s.copies > 1 ? ", " + s.copies + " copies" : "") + '">' +
+          img(s.imageURL, "thumb") + (s.copies > 1 ? '<span class="set-n">×' + s.copies + "</span>" : "") + "</button>" +
+          '<div class="set-menu" role="group" aria-label="' + esc(s.name) + '" hidden><div><strong>' + esc(s.name) + '</strong><div class="muted small">' + esc(s.setNumber) + "</div></div>" + setControls(s) + "</div></li>";
       }).join("") + "</ul>" : "") +
       (list.notes ? '<p style="white-space:pre-wrap">' + esc(list.notes) + "</p>" : "") +
       (t.need ? '<p id="list-sum"><strong>' + (t.buy ? "You have " + (t.estimate ? "about " : "") + percent(t.need - t.buy, t.need) + " of the pieces." : t.estimate ? "You probably have every piece." : "You have every piece!") + "</strong>" +
@@ -1689,8 +1691,7 @@
       (busy.length ? '<p class="muted small" id="list-busy">Looking in ' + esc(busy.map(projectName).join(", ")) + "…</p>" : "") +
       (failed.length ? '<p class="error small">Couldn\'t look in ' + esc(failed.map(projectName).join(", ")) + " just now, so the numbers may be low or out of date.</p>" : "") +
       (hidden ? '<p class="muted small">This list also looks in ' + countOf(hidden, "collection") + " you aren't in, so other people may see more pieces here.</p>" : "") +
-      '<div class="bar"><button class="primary" id="l-add">Add parts</button>' + (t.buy ? '<button id="l-file">Download what to buy</button>' : "") +
-      '<button id="l-edit">Edit</button><button id="l-picture">Picture…</button><button class="danger" id="l-delete">Delete list…</button></div></div></div>' +
+      '<div class="bar"><button class="primary" id="l-add">Add parts</button><button id="l-edit">Edit</button></div></div></div>' +
       (rows.length ? '<div class="stats" id="list-stats">' +
         tile("", "Needed", t.need, countOf(rows.length, "kind")) + tile("bin", "In bins", t.bin, "ready to gather") +
         tile("unlocated", "Not located", t.unlocated, "yours, still to find") +
@@ -1712,13 +1713,8 @@
       });
     });
     on($("#l-add"), "click", function () { addToList(id); });
-    on($("#l-file"), "click", function () { downloadToBuy(list.name, rows); });
     on($("#l-edit"), "click", function () { editList(id); });
-    on($("#l-picture"), "click", function () { choosePicture(id); });
-    on($("#l-delete"), "click", function () {
-      confirmDialog("Delete " + list.name + "?", "Only the list goes. Your pieces stay as they are.", "Delete list", function () { location.hash = "lists"; Store.deleteList(id); });
-    });
-    $all("[data-remove-set]").forEach(function (b) { on(b, "click", function () { removeSet(id, b.dataset.removeSet); }); });
+    bindSetMenus(id);
     $all("#list-stats [data-show]").forEach(function (b) {
       on(b, "click", function () { 
         var at = $all("#list-stats [data-show]").indexOf(b), y = window.scrollY;
@@ -1732,14 +1728,86 @@
     if ($("#want-list")) bindRows($("#want-list"), function (key) { openWant(id, key); });
   }
 
-  // Takes a set off a list: its parts, and its picture.
-  async function removeSet(id, setNumber) {
+  // ---- The sets on a list: how many copies, and taking one off ----
+  function setControls(s) {
+    var what = ' data-set-number="' + esc(s.setNumber) + '" aria-label="';
+    return '<div class="set-controls"><span class="stepper"><button type="button" data-copies="-1"' + what + "One fewer " + esc(s.name) + '"' + (s.copies <= 1 ? " disabled" : "") + ">−</button><strong>" + s.copies +
+      '</strong><button type="button" data-copies="1"' + what + "One more " + esc(s.name) + '">+</button></span><button type="button" class="danger" data-remove-set' + what + "Remove " + esc(s.name) + '">Remove…</button></div>';
+  }
+  // back: what to show afterwards, instead of just the page.
+  function bindSetControls(root, id, back) {
+    $all("[data-copies]", root).forEach(function (b) {
+      on(b, "click", function () { changeCopiesOf(id, b.dataset.setNumber, +b.dataset.copies, back); });
+    });
+    $all("[data-remove-set]", root).forEach(function (b) { on(b, "click", function () { removeSet(id, b.dataset.setNumber, back); }); });
+  }
+  function setParts(setNumber) {
+    return Rebrickable.getSetParts(setNumber, Store.getSetting("apiKey", "")).then(function (rows) { return Rebrickable.consolidate(rows, false); });
+  }
+  var copying = false; // one at a time: a second click while Rebrickable answers does nothing
+  async function changeCopiesOf(id, setNumber, by, done) {
+    var set = Store.listSets(id).find(function (s) { return s.setNumber === setNumber; });
+    if (copying || !set || (by < 0 && set.copies < 2)) return;
+    copying = true;
+    try {
+      if (by > 0) { if (!Store.addListSetCopy(id, setNumber)) Store.addListSetCopy(id, setNumber, await setParts(setNumber)); }
+      else Store.removeListSet(id, setNumber, 1, set.parts ? null : await setParts(setNumber));
+      if (done) done(setNumber, by);
+    } catch (err) { toast(err.message); }
+    copying = false;
+  }
+
+  // The menu on a set's picture opens when the mouse is over it, or with a tap, click or Enter.
+  // listState.menu is the open one's set, so it stays open when a change redraws the page.
+  var menuTimer = null;
+  function showSetMenu(setNumber) {
+    clearTimeout(menuTimer);
+    listState.menu = setNumber;
+    $all(".set-item").forEach(function (li) {
+      var open = li.dataset.set === setNumber, menu = $(".set-menu", li);
+      $(".set-thumb", li).setAttribute("aria-expanded", String(open));
+      if (open === !menu.hidden) return;
+      menu.hidden = !open;
+      menu.style.left = "0";
+      if (open) menu.style.left = Math.min(0, document.documentElement.clientWidth - 12 - menu.getBoundingClientRect().right) + "px";
+    });
+  }
+  function bindSetMenus(id) {
+    $all(".set-item").forEach(function (li) {
+      var n = li.dataset.set, touched = false;
+      on(li, "pointerenter", function (e) { if (e.pointerType === "mouse") showSetMenu(n); });
+      on(li, "pointerleave", function (e) {
+        if (e.pointerType === "mouse") { clearTimeout(menuTimer); menuTimer = setTimeout(function () { if (listState.menu === n) showSetMenu(""); }, 250); }
+      });
+      on($(".set-thumb", li), "pointerdown", function (e) { touched = e.pointerType !== "mouse"; });
+      on($(".set-thumb", li), "click", function () { showSetMenu(touched && listState.menu === n ? "" : n); touched = false; });
+      bindSetControls(li, id, function (setNumber, by) { focusCopies(main, setNumber, by); });
+    });
+    if (listState.menu) showSetMenu(listState.menu);
+  }
+  // After a redraw, back to the button that was pressed (or its neighbor, when there are none left to take away).
+  function focusCopies(root, setNumber, by) {
+    var both = $all("[data-copies]", root).filter(function (b) { return b.dataset.setNumber === setNumber; });
+    var b = both.find(function (x) { return +x.dataset.copies === by && !x.disabled; }) || both.find(function (x) { return !x.disabled; });
+    if (b) b.focus({ preventScroll: true });
+  }
+  document.addEventListener("pointerdown", function (e) { if (listState.menu && !e.target.closest(".set-item")) showSetMenu(""); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !listState.menu || dialog.open) return;
+    var li = $all(".set-item").find(function (x) { return x.dataset.set === listState.menu; });
+    showSetMenu("");
+    if (li) $(".set-thumb", li).focus({ preventScroll: true });
+  });
+
+  // Takes a set off a list, however many copies: its parts, and its picture. back: the Edit dialog, if it came from there.
+  async function removeSet(id, setNumber, back) {
     var find = function () { return Store.listSets(id).find(function (s) { return s.setNumber === setNumber; }); };
-    var set = find(), lines = null, closed = false;
+    var set = find(), lines = null, closed = false, fromEdit = dialog.open;
     if (!set) return;
+    var leave = function () { if (fromEdit) back(); else closeDialog(); };
     var show = function (body, buttons, bind) {
       openDialog("<h2>Remove " + esc(set.name) + "?</h2>" + body + '<div class="actions"><button id="rs-cancel">Cancel</button>' + buttons + "</div>", function (root) {
-        on($("#rs-cancel", root), "click", closeDialog);
+        on($("#rs-cancel", root), "click", function () { closed = true; leave(); });
         if (bind) bind(root);
       });
     };
@@ -1747,26 +1815,22 @@
       // Added before lists kept each set's parts, so they're looked up again.
       show('<p role="status">Asking Rebrickable which parts are its…</p>', "");
       dialog.addEventListener("close", function () { closed = true; }, { once: true });
-      try {
-        lines = Rebrickable.consolidate(await Rebrickable.getSetParts(setNumber, Store.getSetting("apiKey", "")), false);
-      } catch (err) {
+      try { lines = await setParts(setNumber); } catch (err) {
         if (!closed) show('<p class="error" id="rs-error">' + esc(err.message) + "</p><p>Its parts are needed to take it off the list. Nothing was changed.</p>", "");
         return;
       }
       if (closed) return;
       set = find();
-      if (!set) { closeDialog(); return; }
+      if (!set) { leave(); return; }
     }
-    var count = function (copies) { return totalQty(Store.listSetParts(id, set, copies, lines)); };
-    show('<div class="part-head">' + img(set.imageURL, "thumb big-thumb") + '<p style="margin:0" id="rs-text">This takes ' + countOf(count(set.copies), "piece") + " off the list" +
-      (set.copies > 1 ? " for all " + set.copies + " copies, or " + num(count(1)) + " for one" : "") + ". Other sets' parts, and ones you added yourself, stay.</p></div>",
-      (set.copies > 1 ? '<button id="rs-one">Remove one</button>' : "") + '<button class="primary" id="rs-all">' + (set.copies > 1 ? "Remove all " + set.copies : "Remove set") + "</button>", function (root) {
-        var go = function (copies) {
-          closeDialog();
-          toast(Store.removeListSet(id, setNumber, copies, lines) ? set.name + " is off the list." : "It was already taken off.");
-        };
-        on($("#rs-one", root), "click", function () { go(1); });
-        on($("#rs-all", root), "click", function () { go(set.copies); });
+    show('<div class="part-head">' + img(set.imageURL, "thumb big-thumb") + '<p style="margin:0" id="rs-text">This takes ' + (set.copies > 1 ? "all " + set.copies + " copies, " : "") +
+      countOf(totalQty(Store.listSetParts(id, set, set.copies, lines)), "piece") + ", off the list. Other sets' parts, and ones you added yourself, stay.</p></div>",
+      '<button class="primary" id="rs-all">Remove set</button>', function (root) {
+        on($("#rs-all", root), "click", function () {
+          listState.menu = "";
+          toast(Store.removeListSet(id, setNumber, set.copies, lines) ? set.name + " is off the list." : "It was already taken off.");
+          leave();
+        });
       });
   }
 
@@ -1800,7 +1864,7 @@
   }
 
   // A picture for a list: the automatic one, one of its sets or pieces, or an upload.
-  function choosePicture(id) {
+  function choosePicture(id, back) {
     var list = Store.list(id), seen = {};
     if (!list) return;
     var pics = Store.listSets(id).concat(Store.listLines(list).sort(function (a, b) { return b.need - a.need; })).filter(function (x) {
@@ -1820,7 +1884,7 @@
       var closed = false;
       var use = function (picture) { closeDialog(); Store.updateList(id, { picture: picture }); };
       dialog.addEventListener("close", function () { closed = true; }, { once: true });
-      on($("#pc-cancel", root), "click", closeDialog);
+      on($("#pc-cancel", root), "click", function () { closed = true; back(); });
       on($("#pc-auto", root), "click", function () { use(""); });
       $all("[data-pic]", root).forEach(function (b) { on(b, "click", function () { use(pics[+b.dataset.pic].imageURL); }); });
       on($("#pc-file", root), "change", function (e) {
@@ -1860,18 +1924,41 @@
     }).finally(function () { URL.revokeObjectURL(url); });
   }
 
+  // Everything about a list besides its parts. Name and description are saved with Save, or on the way to another option.
   function editList(id) {
     var list = Store.list(id);
+    if (!list) { closeDialog(); return; }
+    var sets = Store.listSets(id), rows = listRows(list), buy = Store.sumRows(rows).buy;
     openDialog('<h2>Edit list</h2><form id="le-form" style="display:grid;gap:14px"><label>Name<input id="le-name" maxlength="120" value="' + esc(list.name) + '"></label>' +
-      '<label>Notes<textarea id="le-notes" placeholder="Who it\'s for, a link to the instructions, a price…">' + esc(list.notes) + "</textarea></label>" +
-      '<div class="actions"><button type="button" id="le-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>', function (root) {
+      '<label>Description<textarea id="le-notes" placeholder="Who it\'s for, a link to the instructions, a price…">' + esc(list.notes) + "</textarea></label>" +
+      (sets.length ? '<div><strong>Sets</strong><ul class="edit-sets" id="le-sets">' + sets.map(function (s) {
+        return "<li>" + img(s.imageURL, "thumb") + '<div class="edit-set-name"><strong>' + esc(s.name) + '</strong><div class="muted small">' + esc(s.setNumber) + "</div></div>" + setControls(s) + "</li>";
+      }).join("") + "</ul></div>" : "") +
+      '<div class="bar" style="margin:0"><button type="button" id="le-add">Add parts</button><button type="button" id="le-picture">Picture…</button>' +
+      (buy ? '<button type="button" id="le-file">Download what to buy</button>' : "") + "</div>" +
+      '<div class="actions"><button type="button" class="danger" id="le-delete" style="margin-right:auto">Delete list…</button><button type="button" id="le-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>', function (root) {
+      var keep = function () {
+        var now = Store.list(id), name = $("#le-name", root).value.trim(), notes = $("#le-notes", root).value.trim(), fields = {};
+        // Only what was changed here, so a change someone else made meanwhile stays.
+        if (name && name !== list.name) fields.name = name;
+        if (notes !== list.notes.trim()) fields.notes = notes;
+        if (now && Object.keys(fields).length) Store.updateList(id, fields);
+      };
+      var opened = list; list = { name: opened.name, notes: opened.notes }; // as the form shows it
+      var again = function (setNumber, by) { if (!dialog.open) return; editList(id); if (setNumber) focusCopies(dialogBody, setNumber, by); };
+      $all("[data-copies], [data-remove-set]", root).forEach(function (b) { on(b, "click", keep); }); // before they redraw the form
+      bindSetControls(root, id, again);
+      on($("#le-add", root), "click", function () { keep(); addToList(id); });
+      on($("#le-picture", root), "click", function () { keep(); choosePicture(id, again); });
+      on($("#le-file", root), "click", function () { keep(); downloadToBuy(Store.list(id).name, rows); });
       on($("#le-cancel", root), "click", closeDialog);
-      on($("#le-form", root), "submit", function (e) {
-        e.preventDefault();
-        var fields = { notes: $("#le-notes", root).value.trim() }, name = $("#le-name", root).value.trim();
-        if (name) fields.name = name;
-        closeDialog();
-        Store.updateList(id, fields);
+      on($("#le-form", root), "submit", function (e) { e.preventDefault(); keep(); closeDialog(); });
+      on($("#le-delete", root), "click", function () {
+        openDialog("<h2>Delete " + esc(list.name) + "?</h2><p>Only the list goes. Your pieces stay as they are.</p>" +
+          '<div class="actions"><button id="cf-cancel">Cancel</button><button class="primary" id="cf-ok">Delete list</button></div>', function (sure) {
+          on($("#cf-cancel", sure), "click", function () { again(); });
+          on($("#cf-ok", sure), "click", function () { closeDialog(); location.hash = "lists"; Store.deleteList(id); });
+        });
       });
     });
   }

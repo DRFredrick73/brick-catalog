@@ -140,7 +140,7 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   check(await page.evaluate(() => JSON.stringify([Store.data.lists, Store.data.wants.map(w => Object.entries(w).sort())])) === before, 'a backup has the lists');
   await page.reload(); check(await text('h1') === 'Wish <b>', 'still there after a reload');
   await page.click('#want-list .row'); await page.click('#w-remove'); check((await page.$$('#want-list .row')).length === 1, 'a part comes off');
-  await page.click('#l-delete'); await page.click('#cf-ok');
+  await page.click('#l-edit'); await page.click('#le-delete'); await page.click('#cf-ok');
   check(await page.evaluate(w => !Store.data.wants.some(x => '#list-' + x.listID === w) && location.hash === '#lists', wish), 'a deleted list takes its parts along');
   await page.evaluate(() => { location.hash = 'list-gone'; }); check(/List not found/.test(await text('#main')), 'a list that is gone');
   // From "Can I build it?"
@@ -148,40 +148,76 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   await page.waitForSelector('#want-list'); check(await text('h1') === 'Robot <EV3>', 'a checked set can be saved as a list');
 
   // Several sets in one list
+  const setCount = () => page.$$eval('#list-sets .set-item', v => v.length);
   await page.click('#tabs a[href="#lists"]'); await page.click('#new-list'); await page.fill('#nl-name', 'Many sets'); await page.fill('#nl-number', '500'); await page.click('#nl-ok'); await page.click('#ps-ok'); await page.waitForSelector('#want-list');
-  check((await page.$$('.collage.n1 img')).length === 1 && (await page.$$('#list-sets li')).length === 1, 'one set: its own picture, and its name');
+  check((await page.$$('.collage.n1 img')).length === 1 && (await setCount()) === 1, 'one set: its own picture, and its name');
   const addSet = async n => { await page.click('#l-add'); await page.fill('#nl-number', n); await page.click('#nl-ok'); await page.click('#ps-ok'); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
   for (const [n, count] of [['501', 2], ['502', 3], ['502', 3], ['503', 4], ['504', 5]]) {
     await addSet(n); check((await page.$$(`.collage.n${count} img`)).length === count, `with set ${n}: ${count} pictures`);
     if (count > 1) await (await page.$('.detail')).screenshot({ path: `${out}/66-collage-${n}.png` });
   }
-  check((await page.$$('#list-sets li')).length === 5 && /Extra 2 ×2/.test(await text('#list-sets')) && /^6,/.test(await tiles()), 'every set is named, and their parts are pooled: ' + await text('#list-sets'));
-  await page.reload(); check((await page.$$('#list-sets li')).length === 5, 'kept after a reload');
+  check((await setCount()) === 5 && /×2Extra 2/.test(await text('#list-sets')) && /^6,/.test(await tiles()), 'every set is named, and their parts are pooled: ' + await text('#list-sets'));
+  await page.reload(); check((await setCount()) === 5, 'kept after a reload');
+  // The menu on a set's picture
+  check(!/Extra/.test(await page.$eval('#main', m => m.innerText)) && !(await page.isVisible('.set-menu')), 'the page itself shows only the pictures of the sets');
+  check(!(await page.$('#main [id=l-delete], #main [id=l-file], #main [id=l-picture]')), 'and only Add parts and Edit');
+  const thumb = k => `.set-item[data-set="${k}-1"] .set-thumb`, menu = k => `.set-item[data-set="${k}-1"] .set-menu`;
+  await page.mouse.move(5, 5); await page.hover(thumb('502')); check(await page.isVisible(menu('502')) && /Extra 2502-1/.test(await text(menu('502'))), 'hovering names the set');
+  await page.screenshot({ path: out + '/75-menu.png' });
+  await page.hover(menu('502') + ' strong'); await page.waitForTimeout(400); check(await page.isVisible(menu('502')), 'it stays while the mouse is on the menu');
+  await page.click(menu('502') + ' [data-copies="1"]'); await page.waitForTimeout(400);
+  check(/^7,/.test(await tiles()) && /×3/.test(await text(thumb('502'))) && await page.isVisible(menu('502')), 'one more copy, and the menu stays open: ' + await tiles());
+  await page.click(menu('502') + ' [data-copies="-1"]'); check(/^6,/.test(await tiles()), 'one fewer: ' + await tiles());
+  await page.mouse.move(5, 5); await page.waitForTimeout(500); check(!(await page.isVisible('.set-menu')), 'and closes when it leaves');
+  await page.focus(thumb('500')); await page.keyboard.press('Enter'); check(await page.isVisible(menu('500')) && await page.isDisabled(menu('500') + ' [data-copies="-1"]'), 'Enter opens it too; the last copy is only taken off with Remove');
+  await page.keyboard.press('Escape'); check(!(await page.isVisible('.set-menu')), 'Escape closes it');
   // Taking sets off again
   await page.click('#l-add'); await page.fill('#nl-number', '501'); await page.click('#nl-ok'); await page.waitForSelector('#ps-ok');
   check(/already on the list/.test(await text('#ps-had')), 'warns when the set is already there'); await page.screenshot({ path: out + '/68-confirm.png' }); await page.click('#ps-cancel');
   await page.evaluate(() => Store.addWants(location.hash.slice(6), [{ partNumber: '3023', partName: 'Plate 1 x 2', colorID: 4, colorName: 'Red', colorRGB: '', imageURL: '', quantity: 10 }]));
-  const off = async (n, button) => { await page.click(`[data-remove-set="${n}-1"]`); await page.waitForSelector(button); const t = await text('#rs-text'); await page.click(button); return t; };
-  await page.click('[data-remove-set="502-1"]'); await page.screenshot({ path: out + '/69-remove.png' }); await page.click('#rs-cancel');
+  const off = async n => { await page.click(thumb(n)); await page.click(menu(n) + ' [data-remove-set]'); await page.waitForSelector('#rs-all'); const t = await text('#rs-text'); await page.click('#rs-all'); return t; };
+  await page.click(thumb('502')); await page.click(menu('502') + ' [data-remove-set]'); await page.screenshot({ path: out + '/69-remove.png' }); await page.click('#rs-cancel');
   check(/^16,/.test(await tiles()), 'cancelling changes nothing');
-  const t1 = await off('502', '#rs-one'); check(/2 pieces .*all 2 copies, or 1 for one/.test(t1) && /^15,/.test(await tiles()) && !/×2/.test(await text('#list-sets')), 'one of two copies comes off: ' + t1);
-  await off('500', '#rs-all'); await off('502', '#rs-all');
+  await off('500'); const t1 = await off('502'); check(/all 2 copies, 2 pieces/.test(t1), 'every copy comes off: ' + t1);
   check(/^13,/.test(await tiles()) && (await page.$$('.collage.n3 img')).length === 3 && !/Extra 0/.test(await text('#list-sets')), 'a set, its parts and its picture are gone; the other parts stay');
-  await page.reload(); check((await page.$$('#list-sets li')).length === 3, 'and stay gone after a reload, the first set too');
+  await page.reload(); check((await setCount()) === 3, 'and stay gone after a reload, the first set too');
   await page.evaluate(() => { const id = location.hash.slice(6); Store.setWant(id, '3023|4', 2); });
-  await off('501', '#rs-all'); await off('503', '#rs-all'); const t2 = await off('504', '#rs-all');
+  await off('501'); await off('503'); const t2 = await off('504');
   check(/^This takes 0 pieces/.test(t2) && await page.evaluate(() => Store.data.wants.every(w => w.quantity > 0)) && !(await page.$('.collage')), 'never below nothing, after counts changed by hand: ' + t2);
   // A set from before its parts were kept: they're looked up
   await page.evaluate(() => { const id = location.hash.slice(6); Store.addWants(id, [{ partNumber: '3673', partName: 'Pin', colorID: 0, colorName: 'Black', colorRGB: '', imageURL: '', quantity: 21 }], { setNumber: '31313-1', name: 'EV3' }); Store.data.listSets.forEach(s => { if (s.setNumber === '31313-1') s.parts = ''; }); Store.addWants(id, [], { setNumber: '404-1', name: 'Gone' }); });
-  const t3 = await off('31313', '#rs-all'); check(/20 pieces/.test(t3) && await page.evaluate(() => Store.data.wants.find(w => w.listID === location.hash.slice(6) && w.partNumber === '3673').quantity) === 1, 'without its parts written down, they are looked up: ' + t3);
-  await page.click('[data-remove-set="404-1"]'); await page.waitForSelector('#rs-error'); await page.click('#rs-cancel');
+  const t3 = await off('31313'); check(/20 pieces/.test(t3) && await page.evaluate(() => Store.data.wants.find(w => w.listID === location.hash.slice(6) && w.partNumber === '3673').quantity) === 1, 'without its parts written down, they are looked up: ' + t3);
+  await page.click(thumb('404')); await page.click(menu('404') + ' [data-remove-set]'); await page.waitForSelector('#rs-error'); await page.click('#rs-cancel');
   check(/Gone/.test(await text('#list-sets')), "and if they can't be, nothing changes");
   for (const n of ['500', '501', '502', '503', '504']) await addSet(n);
   const many = await page.evaluate(() => location.hash);
   await page.click('#tabs a[href="#lists"]'); await page.waitForSelector('.card'); check(/6 sets/.test(await text('.card:has-text("Many sets")')), 'the card says how many sets');
   await page.screenshot({ path: out + '/67-cards.png' });
-  await page.evaluate(m => { location.hash = m; }, many); await page.click('#l-delete'); await page.click('#cf-ok');
+  await page.evaluate(m => { location.hash = m; }, many); await page.click('#l-edit'); await page.click('#le-delete'); await page.click('#cf-ok');
   check(await page.evaluate(m => !Store.data.listSets.some(s => '#list-' + s.listID === m), many), 'they go with the list');
+  // The Edit dialog
+  await page.evaluate(() => {
+    const line = (n, q) => ({ partNumber: n, partName: 'P' + n, colorID: 4, colorName: 'Red', colorRGB: 'C91A09', imageURL: '', quantity: q });
+    const l = Store.addList({ name: 'Mix' }, [line('3023', 1)], { setNumber: '501-1', name: 'Extra 1' }); Store.addWants(l.id, [line('3023', 1)], { setNumber: '502-1', name: 'Extra 2' }); location.hash = 'list-' + l.id;
+  });
+  await page.waitForFunction(() => document.querySelector('h1').textContent === 'Mix'); await page.click('#l-edit');
+  await page.fill('#le-name', 'Mixed'); await page.screenshot({ path: out + '/76-edit.png' });
+  await page.click('#le-sets li:has-text("Extra 1") [data-copies="1"]');
+  check(/^3,/.test(await tiles()) && await page.inputValue('#le-name') === 'Mixed' && await text('h1') === 'Mixed', 'Edit changes how many of a set, and keeps a name that was half typed');
+  await page.click('#le-sets li:has-text("Extra 2") [data-remove-set]'); await page.click('#rs-cancel'); check((await page.$$('#le-sets li')).length === 2, 'thinking better of removing goes back to Edit');
+  await page.click('#le-sets li:has-text("Extra 2") [data-remove-set]'); await page.click('#rs-all');
+  check((await page.$$('#le-sets li')).length === 1 && /^2,/.test(await tiles()), 'a set comes off from Edit too');
+  const [toBuy] = await Promise.all([page.waitForEvent('download'), page.click('#le-file')]);
+  check(fs.readFileSync(await toBuy.path(), 'utf8') === 'Part,Color,Quantity\n3023,4,2\n', 'the file to buy from');
+  await page.click('#le-picture'); await page.click('#pc-cancel'); check(await page.isVisible('#le-form'), 'and back from the pictures');
+  await page.click('#le-delete'); await page.click('#cf-cancel'); check(await page.isVisible('#le-form'), 'and from deleting');
+  await page.fill('#le-notes', 'dropped'); await page.click('#le-cancel'); check(!/dropped/.test(await text('#main')), 'Cancel leaves the text as it was');
+  await page.click('#l-edit'); await page.click('#le-add'); check(await page.isVisible('#nl-form'), 'parts can be added from Edit'); await page.click('#nl-cancel');
+  // A part taken off by hand: one more copy needs the set's parts again
+  await page.evaluate(() => Store.setWant(location.hash.slice(6), '3023|4', 0)); await page.click(thumb('501')); await page.click(menu('501') + ' [data-copies="1"]');
+  await page.waitForFunction(() => /×3/.test(document.querySelector('.set-thumb').textContent)); check(/^1,/.test(await tiles()), 'only the new copy is asked for: ' + await tiles());
+  await page.click('#l-edit'); await page.click('#le-delete'); await page.click('#cf-ok');
+
   // Up to nine sets in the picture
   const ten = await page.evaluate(() => {
     const pic = i => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 60"><rect x="8" y="12" width="64" height="38" fill="hsl(${i * 36},70%,50%)"/></svg>`);
@@ -215,11 +251,11 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   check(white === '0,1,1,1', 'white goes, colors stay: ' + white);
 
   // Choosing a picture
-  await page.click('#l-picture'); await page.screenshot({ path: out + '/72-choose.png' });
+  await page.click('#l-edit'); await page.click('#le-picture'); await page.screenshot({ path: out + '/72-choose.png' });
   await page.click('.pic-grid [aria-label="Blue brick"]');
   check((await page.$$('.detail .collage.n1 img')).length === 1 && !(await page.$('.detail .pile')), 'one piece of the list as its picture');
   await page.click('#want-list .row:has-text("Blue brick")'); await page.click('#w-remove'); check(!!(await page.$('.detail .pile')), 'it goes when that piece does');
-  await page.click('#l-picture'); await page.setInputFiles('#pc-file', { name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('nope') });
+  await page.click('#l-edit'); await page.click('#le-picture'); await page.setInputFiles('#pc-file', { name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('nope') });
   await page.waitForSelector('#pc-status.error'); check(true, "a file that isn't a picture is explained");
   const noisy = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const x = c.getContext('2d'); for (let i = 0; i < 30000; i++) { x.fillStyle = `hsl(${i * 7 % 360},80%,50%)`; x.fillRect(i * 37 % 1600, i * 91 % 1200, 14, 14); } return c.toDataURL('image/png').split(',')[1]; });
   await page.setInputFiles('#pc-file', { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(noisy, 'base64') }); await page.waitForSelector('.collage.own');
@@ -227,7 +263,7 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   check(own[0] === 'data:image/jpeg;base64,' && own[1] <= 60000 && own[2] >= 180 && own[3] === '1.33', 'a big detailed photo is made small enough to save: ' + own.slice(1));
   await page.screenshot({ path: out + '/73-own.png' });
   await page.reload(); check(!!(await page.$('.collage.own')), 'and is kept');
-  await page.click('#l-picture'); await page.click('#pc-auto'); check(!!(await page.$('.detail .pile')), 'back to the automatic one');
+  await page.click('#l-edit'); await page.click('#le-picture'); await page.click('#pc-auto'); check(!!(await page.$('.detail .pile')), 'back to the automatic one');
   check(await page.evaluate(() => Store.normalize({ lists: [{ id: 'q', picture: 'javascript:1' }] }).lists[0].picture) === '', 'only pictures are accepted');
   await page.click('#tabs a[href="#lists"]'); await page.waitForSelector('.card'); await page.screenshot({ path: out + '/74-cards.png' });
   // A list from before sets were remembered, and a set added to it
@@ -261,6 +297,17 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   const phone = await open({ width: 390, height: 844 });
   await phone.click('#new-list'); await phone.fill('#nl-number', '31313'); await phone.click('#nl-ok'); await phone.waitForSelector('#ps-ok'); await phone.screenshot({ path: out + '/68-confirm-phone.png' }); await phone.click('#ps-ok'); await phone.waitForSelector('#want-list');
   check(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a phone');
+  const touch = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
+  touch.setDefaultTimeout(8000); await touch.route('https://**', x => x.abort());
+  await touch.goto('file://' + path.resolve(__dirname, '..', 'index.html'));
+  await touch.evaluate(() => { const l = Store.addList({ name: 'T' }, []); for (let i = 0; i < 6; i++) Store.addWants(l.id, [], { setNumber: i + '-1', name: 'Set ' + i }); location.hash = 'list-' + l.id; });
+  await touch.tap('.set-item:nth-child(5) .set-thumb');
+  const box = await (await touch.waitForSelector('.set-item:nth-child(5) .set-menu')).boundingBox();
+  check(box.x >= 0 && box.x + box.width <= 390 && await touch.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'on a touch screen a tap opens the menu, inside the screen');
+  await touch.screenshot({ path: out + '/77-touch.png' });
+  await touch.tap('.set-item:nth-child(5) .set-thumb'); check(!(await touch.isVisible('.set-menu')), 'another tap closes it');
+  await touch.tap('.set-item:nth-child(2) .set-thumb'); await touch.tap('h1'); check(!(await touch.isVisible('.set-menu')), 'and so does a tap elsewhere');
+  await touch.tap('#l-edit'); await touch.screenshot({ path: out + '/78-edit-touch.png' });
   await phone.screenshot({ path: out + '/65-phone.png', fullPage: true });
   check(errors.length === 0, 'no JS errors ' + JSON.stringify(errors));
   await browser.close();

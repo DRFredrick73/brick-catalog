@@ -827,6 +827,27 @@ var Store = (function () {
     save();
     return true;
   }
+  // Asks for one more copy of a set that's on a list. Returns false, having changed nothing, when it needs the
+  // set's parts from Rebrickable (lines): the record doesn't have them, or one is no longer on the list.
+  function addListSetCopy(id, setNumber, lines) {
+    var list = listByID(id), set = list && listSets(id).find(function (s) { return s.setNumber === setNumber; });
+    if (!set) return true; // taken off meanwhile
+    var known = {}, add = lines;
+    (lines || []).concat(wantsOf(id)).forEach(function (x) { known[groupKey(x)] = x; });
+    if (set.parts) {
+      add = set.parts.split("\n").map(function (line) {
+        var x = known[line.slice(line.indexOf(" ") + 1)];
+        return x && Object.assign(partFields(x), { quantity: parseInt(line, 10) });
+      });
+      if (!lines && add.indexOf(undefined) >= 0) return false;
+      add = add.filter(Boolean);
+    }
+    if (!add) return false;
+    putWants(list, add);
+    putListSet(list, set, add);
+    save();
+    return true;
+  }
   // A chosen picture of a set or piece goes when that set or piece does. An uploaded one stays.
   function dropPicture(list) {
     var from = listSets(list.id).concat(wantsOf(list.id));
@@ -1047,7 +1068,7 @@ var Store = (function () {
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
     importSet: importSet, deleteSet: deleteSet, partOutSet: partOutSet, rebuildSet: rebuildSet, updateSet: updateSet,
     checkBuild: checkBuild,
-    list: listByID, listSets: listSets, listSetParts: listSetParts, removeListSet: removeListSet, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
+    list: listByID, listSets: listSets, listSetParts: listSetParts, removeListSet: removeListSet, addListSetCopy: addListSetCopy, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
     stock: stock, listLines: listLines, matchStock: matchStock, sumRows: sumRows, sharedParts: sharedParts,
     normalize: normalize, useShared: useShared, leaveShared: leaveShared, setShared: setShared,
     replaceAll: replaceAll, localCopy: localCopy, setAsideLocal: setAsideLocal, asideCopy: asideCopy,
