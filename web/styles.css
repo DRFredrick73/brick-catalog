@@ -319,15 +319,19 @@ button.stat[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 
 .card .collage { height: 160px; border-radius: 0; aspect-ratio: auto; }
 .card .collage:not(.pile) img { height: 100%; }
 .list-sets { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.set-item { position: relative; }
 .set-thumb { padding: 0; min-height: 0; height: auto; border: 0; background: none; border-radius: 8px; display: block; position: relative; }
 .set-thumb .thumb { display: block; }
 .set-thumb .thumb.empty { display: grid; }
-.set-thumb:hover .thumb, .set-thumb[aria-expanded="true"] .thumb { border-color: var(--blue); }
 .set-n { position: absolute; right: -4px; bottom: -4px; background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 99px; }
-/* The see-through edge joins the menu to its picture, so the mouse can cross without closing it. */
-.set-menu { position: absolute; left: 0; top: 100%; z-index: 5; width: 250px; display: grid; gap: 10px; padding: 14px; border: solid transparent; border-width: 6px 0 0;
-  background: var(--panel) padding-box; border-radius: 12px; filter: drop-shadow(0 0 1px var(--muted)) drop-shadow(0 6px 16px rgba(0,0,0,.25)); }
+/* Pointing at a set grays its picture out, with a pencil on it. */
+.set-pen { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 6px; background: rgba(40,44,52,.55); color: #fff; opacity: 0; transition: opacity .12s; }
+.set-thumb:hover .set-pen, .set-thumb:focus-visible .set-pen { opacity: 1; }
+/* Without a mouse there's nothing to point with, so a small pencil always shows in the corner. */
+@media (hover: none) {
+  .set-pen { opacity: 1; inset: -4px -4px auto auto; width: 20px; height: 20px; border-radius: 50%; background: rgba(40,44,52,.8); }
+  .set-pen svg { width: 12px; height: 12px; }
+}
+.set-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 .set-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .edit-sets { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; max-height: 300px; overflow: auto; }
 .edit-sets li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 3px; }

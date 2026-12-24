@@ -153,7 +153,7 @@ var Store = (function () {
       if (!listIDs[s.listID]) return;
       out.listSets.push({
         id: s.id || uid(), listID: s.listID, setNumber: String(s.setNumber || "?"), name: String(s.name || s.setNumber || "Set"),
-        imageURL: String(s.imageURL || ""), copies: Math.max(1, parseInt(s.copies, 10) || 1), parts: String(s.parts || ""), addedAt: s.addedAt || now()
+        imageURL: String(s.imageURL || ""), copies: Math.max(1, parseInt(s.copies, 10) || 1), parts: String(s.parts || ""), notes: String(s.notes || ""), addedAt: s.addedAt || now()
       });
     });
     (d.wants || []).forEach(function (w) {
@@ -798,7 +798,7 @@ var Store = (function () {
   }
   function newListSet(list, set, lines, addedAt) {
     return { id: list.id + "_" + set.setNumber, listID: list.id, setNumber: set.setNumber, name: set.name,
-      imageURL: set.imageURL || "", copies: 1, parts: partsText(lines), addedAt: addedAt || now() };
+      imageURL: set.imageURL || "", copies: 1, parts: partsText(lines), notes: "", addedAt: addedAt || now() };
   }
   function partsText(lines) { return lines.map(function (l) { return l.quantity + " " + groupKey(l); }).join("\n"); }
   // What taking copies of a set off a list would take away: [{ want, quantity }]. lines: the set's parts, when its
@@ -826,6 +826,13 @@ var Store = (function () {
     dropPicture(list);
     save();
     return true;
+  }
+  function setListSetNotes(id, setNumber, notes) {
+    var set = listByID(id) && listSets(id).find(function (s) { return s.setNumber === setNumber; });
+    if (!set) return;
+    set.notes = notes;
+    if (data.listSets.indexOf(set) < 0) data.listSets.push(set); // an older list's first set had no record yet
+    save();
   }
   // Asks for one more copy of a set that's on a list. Returns false, having changed nothing, when it needs the
   // set's parts from Rebrickable (lines): the record doesn't have them, or one is no longer on the list.
@@ -1068,7 +1075,7 @@ var Store = (function () {
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
     importSet: importSet, deleteSet: deleteSet, partOutSet: partOutSet, rebuildSet: rebuildSet, updateSet: updateSet,
     checkBuild: checkBuild,
-    list: listByID, listSets: listSets, listSetParts: listSetParts, removeListSet: removeListSet, addListSetCopy: addListSetCopy, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
+    list: listByID, listSets: listSets, listSetParts: listSetParts, removeListSet: removeListSet, addListSetCopy: addListSetCopy, setListSetNotes: setListSetNotes, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
     stock: stock, listLines: listLines, matchStock: matchStock, sumRows: sumRows, sharedParts: sharedParts,
     normalize: normalize, useShared: useShared, leaveShared: leaveShared, setShared: setShared,
     replaceAll: replaceAll, localCopy: localCopy, setAsideLocal: setAsideLocal, asideCopy: asideCopy,
