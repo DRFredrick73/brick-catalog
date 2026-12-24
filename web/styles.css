@@ -354,7 +354,6 @@ ol.list { padding: 0; margin: 0; list-style: none; }
 .added { margin: 0; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
 
 /* Adding many pieces at once */
-.steps { margin: 6px 0 0; padding-left: 22px; display: grid; gap: 8px; }
 #up-form summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
 .up-rows { max-height: 46vh; overflow: auto; }
 .up-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 76px 44px; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); }
@@ -367,3 +366,31 @@ ol.list { padding: 0; margin: 0; list-style: none; }
 @media (max-width: 480px) { .up-row { grid-template-columns: auto minmax(0, 1fr) 60px 44px; gap: 6px 8px; } .up-row .thumb { width: 44px; height: 44px; } .up-issue { grid-column: 1 / -1; } }
 .up-bad { color: light-dark(#C8102E, #FF7A7A); font-weight: 600; }
 .up-check { color: var(--orange); }
+
+/* Add part: one step after another */
+.add-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.add-head h2 { margin: 0; }
+.add-head label.check { flex: none; }
+#a-form { display: grid; gap: 14px; }
+#a-form > div:not(.actions) { display: grid; gap: 8px; }
+.a-pic { width: 200px; height: 150px; background: #fff; border: 1px solid var(--line); border-radius: 10px; display: grid; place-items: center; overflow: hidden; }
+.a-pic img { width: 100%; height: 100%; object-fit: contain; }
+.a-pic svg { width: 84px; fill: #E3E6EB; }
+#a-form p { margin: 0; }
+#a-form p:empty, #a-form ul:empty { display: none; }
+.a-combo { position: relative; }
+.a-combo input { padding-right: 48px; }
+.a-combo.known input { padding-left: 40px; }
+.a-combo .swatch { position: absolute; left: 14px; top: 14px; width: 16px; height: 16px; margin: 0; }
+.a-combo > button { position: absolute; right: 0; top: 0; width: 44px; padding: 0; border: 0; background: none; color: var(--muted); }
+.a-list { list-style: none; margin: 0; padding: 4px; max-height: 232px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.a-list button { width: 100%; min-height: 40px; padding: 6px 10px; border: 0; background: none; font: inherit; text-align: left; display: flex; align-items: center; gap: 10px; }
+.a-list button:hover { background: var(--bg); }
+.a-list button[aria-selected="true"] { background: light-dark(#EEF3FB, #1E2633); font-weight: 600; }
+.a-list .swatch, .a-list .no-color { width: 18px; height: 18px; margin: 0; flex: none; text-align: center; }
+.a-checks { display: flex; flex-wrap: wrap; gap: 10px 28px; }
+#a-form .a-place { display: grid; grid-template-columns: minmax(0, 1fr) 110px 44px; gap: 10px; align-items: end; }
+.a-place.one { grid-template-columns: minmax(0, 1fr) !important; }
+.a-place > button { padding: 0; }
+.a-place select, .a-place input, .a-place > button { height: 46px; }
+#a-more { justify-self: start; }

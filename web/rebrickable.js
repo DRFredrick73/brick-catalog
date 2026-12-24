@@ -103,9 +103,10 @@ var Rebrickable = (function () {
   }
 
   // GET /lego/parts/?search= : one page of parts whose name or number matches the words.
-  // Pass the previous answer's next to get the following page. Returns { parts, count, next }.
-  async function searchParts(query, apiKey, next, fetchImpl) {
-    var url = next || BASE + "parts/?page_size=100&search=" + encodeURIComponent(query);
+  // Pass the previous answer's next to get the following page. colorID: only parts that come in that color.
+  // Returns { parts, count, next }.
+  async function searchParts(query, apiKey, next, colorID, fetchImpl) {
+    var url = next || BASE + "parts/?page_size=100&search=" + encodeURIComponent(query) + (colorID >= 0 ? "&color_id=" + colorID : "");
     var j = await get(url, apiKey, "Rebrickable has no more parts for this search.", fetchImpl);
     var parts = j.results.map(function (p) {
       return { partNumber: p.part_num, name: p.name, imageURL: p.part_img_url || "" };
@@ -135,16 +136,17 @@ var Rebrickable = (function () {
   }
 
   // GET /lego/parts/{part_num}/colors/ : every color Rebrickable knows the part in,
-  // each with its picture. Returns [{ colorID, imageURL }].
+  // each with its picture. Returns [{ colorID, imageURL, sets, elements }], the most used color first.
+  // sets: how many sets have it. elements: LEGO's own numbers for the part in that color, often none or several.
   async function getPartColors(partNumber, apiKey, fetchImpl) {
     var next = BASE + "parts/" + encodeURIComponent(partNumber) + "/colors/?page_size=1000";
     var out = [];
     for (var pages = 0; next && pages < 10; pages++) {
       var page = await get(next, apiKey, "Rebrickable has no part " + partNumber + ".", fetchImpl);
-      page.results.forEach(function (r) { out.push({ colorID: r.color_id, imageURL: r.part_img_url || "" }); });
+      page.results.forEach(function (r) { out.push({ colorID: r.color_id, imageURL: r.part_img_url || "", sets: r.num_sets || 0, elements: r.elements || [] }); });
       next = page.next;
     }
-    return out;
+    return out.sort(function (a, b) { return b.sets - a.sets; });
   }
 
   // GET /lego/themes/, every page: [{ id, parentID, name }]. About 480 themes, many nested

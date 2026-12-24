@@ -52,22 +52,22 @@ I counted 18 pieces.`;
     await page.evaluate(d => { Rebrickable.pause = 5; Store.setSetting('apiKey', 'k'); Store.importJSON(d); }, JSON.stringify(data || DATA));
     return page;
   };
+  const batch = async p => { await p.click('#add-part'); await p.check('#a-batch'); };
   const page = await open({ width: 1280, height: 900 });
   const text = s => page.textContent(s);
   const total = () => page.evaluate(() => Store.entries().reduce((s, x) => s + x.quantity, 0));
   const kept = () => page.evaluate(() => Store.data.holdings.map(x => `${x.partNumber}/${x.colorName}/${x.quantity}/${x.locationID || '-'}`).sort().join(' '));
-  const paste = async t => { await page.fill('#up-text', t); await page.click('#up-next'); };
+  const file = async (p, t) => { await p.setInputFiles('#up-file', { name: 'photo.csv', mimeType: 'text/csv', buffer: Buffer.from(t) }); await p.click('#up-next'); };
+  const paste = t => file(page, t);
   const row = t => `.up-row:has-text("${t}")`;
   const colorsDone = () => page.waitForSelector('#up-colors', { state: 'hidden' });
 
   // Reading
-  await page.click('#add-many'); await page.click('#up-next');
-  check(/Choose a file, or paste/.test(await text('#up-status')), 'nothing chosen is explained');
+  await batch(page); await page.click('#up-next');
+  check(/Choose a file/.test(await text('#up-status')), 'nothing chosen is explained');
   await paste('hello there'); await page.waitForSelector('#up-status.error');
   check(/names the columns/.test(await text('#up-status')), 'text that is not a list is explained');
-  await page.click('#up-photo summary'); await page.screenshot({ path: out + '/90-add-many.png' });
-  await page.click('#up-copy'); await page.waitForFunction(() => /Copied/.test(document.querySelector('#up-copy').textContent));
-  check(/Part,Color,Quantity,Name,Unsure/.test(await page.evaluate(() => navigator.clipboard.readText())), 'the instructions for Claude can be copied');
+  await page.screenshot({ path: out + '/90-add-many.png' });
 
   // Checking an answer of Claude's
   await paste(ANSWER); await page.waitForSelector('#up-rows'); await colorsDone();
@@ -100,7 +100,7 @@ I counted 18 pieces.`;
   check(!(await page.isVisible('#up-left')) && await text('#up-ok') === 'Add 19 pieces', 'nothing left to fix: ' + await text('#up-ok'));
 
   // Closing by accident, then adding
-  await page.keyboard.press('Escape'); await page.click('#add-many'); await page.click('#up-resume');
+  await page.keyboard.press('Escape'); await batch(page); await page.click('#up-resume');
   check(await text('#up-ok') === 'Add 19 pieces' && await page.inputValue('#up-loc') === 'B', 'closed by accident: it can be picked up again');
   await page.click('#up-ok');
   check(/Added 19 pieces/.test(await text('#dialog-body h2')) && /Bin B/.test(await text('#up-done')) && await total() === 29, 'added: ' + await text('#up-done'));
@@ -112,7 +112,7 @@ I counted 18 pieces.`;
   await page.evaluate(() => Store.importSet({ setNumber: '5-1', name: 'Mixed' }, [{ partNumber: '3001', partName: 'Brick 2 x 4', colorID: 4, colorName: 'Red', colorRGB: 'C91A09', quantity: 13 }], false, { status: 'parted' }));
   check(await total() === 13, 'a set in pieces is missing 3');
   const EL = 'Element,Quantity\n300121,4\n999999,1\n';
-  await page.click('#add-many');
+  await batch(page);
   await page.setInputFiles('#up-file', { name: 'bricks.csv', mimeType: 'text/csv', buffer: Buffer.from(EL) }); await page.click('#up-next'); await page.waitForSelector('#up-rows');
   check(/Brick 2 x 4/.test(await text('#up-rows')) && /doesn't know part 999999/.test(await text('#up-rows')), 'element numbers are read');
   await page.selectOption('#up-loc', 'A'); await page.click('#up-ok');
@@ -120,7 +120,7 @@ I counted 18 pieces.`;
   await page.click('#up-more');
   await paste(EL); await page.waitForSelector('#up-rows');
   check(/already added this same list/.test(await text('#up-twice')), 'the same list again is pointed out');
-  await page.click('#up-drop'); await page.click('#add-many'); check(!(await page.$('#up-resume')), 'cancelled means gone');
+  await page.click('#up-drop'); await batch(page); check(!(await page.$('#up-resume')), 'cancelled means gone');
 
   // Undoing later, after some were moved and used
   await page.click('#up-past summary'); await page.screenshot({ path: out + '/95-past.png' });
@@ -134,12 +134,12 @@ I counted 18 pieces.`;
 
   // Slow or failing checks, and closing meanwhile
   await page.evaluate(() => { Rebrickable.pause = 5; Rebrickable.getPartColors = () => Promise.reject(new Error('no internet')); });
-  await page.click('#add-many'); await paste('part\tcolor\tqty\n3001\t4\t1'); await page.waitForFunction(() => /no internet/.test(document.querySelector('#up-colors')?.textContent));
+  await batch(page); await paste('part\tcolor\tqty\n3001\t4\t1'); await page.waitForFunction(() => /no internet/.test(document.querySelector('#up-colors')?.textContent));
   check(!(await page.isDisabled('#up-ok')), "colors that can't be checked don't stop adding");
   await page.click('#up-drop');
 
   const phone = await open({ width: 390, height: 844 }, { holdings: [] });
-  await phone.click('#add-many'); await phone.fill('#up-text', ANSWER); await phone.click('#up-next'); await phone.waitForSelector('#up-rows'); await phone.waitForSelector('#up-colors', { state: 'hidden' });
+  await batch(phone); await file(phone, ANSWER); await phone.waitForSelector('#up-rows'); await phone.waitForSelector('#up-colors', { state: 'hidden' });
   await phone.screenshot({ path: out + '/96-phone.png' });
   check(await phone.evaluate(() => { const d = document.querySelector('dialog'); return d.scrollWidth <= d.clientWidth; }), 'fits a phone, and works from an empty collection');
   check(!errors.length, 'no JS errors ' + JSON.stringify(errors));

@@ -30,11 +30,13 @@ Milestones are listed in README.md.
   A list's picture (`cover` in `app.js`) is the one chosen (`picture`), or up to nine of its sets, or without sets a pile of its pieces. An uploaded one is shrunk and saved inside the record: keep it small.
   A list can also look in the owner's other online collections: `Cloud.peek` reads one without opening it. That's 64 reads each time, so `peeks` in `app.js` keeps it for 2 minutes.
 - To count or list what's owned, use `Store.entries()`, not `Store.data.holdings`: it includes the "not located" pieces.
-- "Not located" (owned, nobody knows where) isn't "No bin yet" (logged, without a bin).
+- "Not located" is one thing: pieces that sets in pieces still miss, and loose pieces logged without a location. Neither counts as found for a set, and the two are never added up twice (`compute`, `takeNowhere` in `store.js`).
 - Adding or moving parts to a bin that already has that part and color adds to that entry (`Store.addLoose`, `Store.movePieces`).
-- "Add many…" (a file, or a list pasted from Claude after it looked at a photo) shows every row to check before adding (`reviewUpload` in `app.js`). A row with a mistake is never added until it's fixed. The instructions for Claude are `PHOTO_PROMPT`; its Name column is compared with what the part number really is.
+- Add part (`addPart` in `app.js`) follows the owner's wireframe (Dec 2026): one field after another (Element ID, color, quantity, location). The first takes a number or words like "red 2x2 brick"; a color that's typed is filled in, and only parts in that color are suggested. Colors are limited to the ones the part comes in. Quantities are exact: no estimates (old records may still have `isEstimate`).
+  Unticked "Location known" saves as not located, and so does what's left over when pieces are split over locations.
+- "Batch" in Add part takes a CSV file and shows every row to check before adding (`reviewUpload`). A row with a mistake is never added until it's fixed. Its Name column is compared with what the part number really is. `docs/photo-instructions.md` is what to give Claude with a photo to get such a file.
   Each upload is remembered in `uploads` (which entries got how many), only so it can be undone (`Store.undoUpload`); the last 30 are kept.
-- "Save and add another" keeps the bin the owner chose; a fresh Add part starts with none.
+- "Save and add another" keeps the location the owner chose; a fresh Add part starts with none.
 
 ## Sharing (Google sign-in, Firebase)
 - `web/cloud.js` syncs through Firestore. The project is set in `web/firebase-config.js` (`null` turns sharing off).
@@ -47,7 +49,7 @@ Milestones are listed in README.md.
 
 ## Before pushing web changes
 - Run the end-to-end test: `NODE_PATH=$(npm root -g) node web/test/e2e.js <screenshot folder>`. Every line must be `ok:`.
-  Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?", `web/test/pieces.js` sets in pieces, `web/test/moving.js` moving pieces, adding one part after another, and element numbers, `web/test/lists.js` build lists, and `web/test/uploads.js` adding many pieces at once. All are independent, so run them at the same time.
+  Also run `web/test/search.js` the same way (the Add part form). `web/test/build.js` covers "Can I build it?", `web/test/pieces.js` sets in pieces, `web/test/moving.js` moving pieces, `web/test/lists.js` build lists, and `web/test/uploads.js` adding many pieces at once. All are independent, so run them at the same time.
   It mocks Rebrickable (the API host isn't reachable from cloud sessions), so real API behavior is confirmed by the owner.
 - After changing `store.js`, `cloud.js` or `firestore.rules`, also run `web/test/cloud.js` and `web/test/collections.js` (the command is at the top of `cloud.js`). They use Firebase's local emulators, so real Google sign-in is confirmed by the owner.
 - `web/test/update.js` checks that a published update arrives with an ordinary refresh. Run it after changing `index.html`'s scripts or `.github/build-site.sh`, which puts the version in their addresses.

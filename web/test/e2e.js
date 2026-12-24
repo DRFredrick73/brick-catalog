@@ -56,14 +56,13 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   // Add part by hand
   await page.click('#tabs a[href="#parts"]');
   await page.click('#add-part');
-  await page.fill('#f-number', '3023'); await page.fill('#f-name', 'Plate 1 x 2'); await page.fill('#f-color', 'Blue');
-  await page.fill('#f-qty', '400'); await page.check('#f-est'); await page.selectOption('#f-loc', { label: 'Bin 1' });
-  await page.click('#part-form button[type=submit]');
-  check(/Couldn't load Rebrickable's colors/.test(await page.textContent('#f-error')), 'free-text color refused without color list');
-  await page.fill('#f-color', '');
-  await page.click('#part-form button[type=submit]');
+  await page.fill('#find-q', '3023'); await page.click('#a-hand'); await page.fill('#a-hand-name', 'Plate 1 x 2'); await page.fill('#a-color', 'Blue'); await page.press('#a-color', 'Tab');
+  await page.waitForFunction(() => document.querySelector('#a-color-note').textContent);
+  check(/colors couldn't be loaded/.test(await page.textContent('#a-color-note')) && !(await page.isVisible('#a-n')), 'free-text color refused without color list');
+  await page.fill('#a-color', 'not sure'); await page.press('#a-color', 'Enter');
+  await page.fill('#a-n', '400'); await page.check('#a-known'); await page.selectOption('#a-one', { label: 'Bin 1' });
+  await page.click('#a-save');
   check((await page.textContent('#parts-title')) === '400 parts', 'manual part added: ' + await page.textContent('#parts-title'));
-  check((await page.textContent('.row .qty')) === '~400', 'estimate shown');
 
   // Sets: no key
   await page.click('#tabs a[href="#sets"]');
@@ -150,24 +149,13 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   // Add part: name and picture from your own collection
   await page.click('#tabs a[href="#parts"]');
   await page.click('#add-part');
-  await page.fill('#f-number', '3001');
-  await page.waitForFunction(() => /from your collection/.test(document.querySelector('#f-status').textContent));
-  check((await page.inputValue('#f-name')) === 'Brick 2 x 4' && await page.isVisible('#f-img'), 'auto-fill from collection');
-  // ...then from Rebrickable, replacing the name it filled in
-  await page.fill('#f-number', '3069b');
-  await page.waitForFunction(() => /from Rebrickable/.test(document.querySelector('#f-status').textContent));
-  check((await page.inputValue('#f-name')) === 'Tile 1 x 2 with Groove', 'auto-fill from Rebrickable');
-  await page.waitForFunction(() => /comes in 1 color/.test(document.querySelector('#f-color-hint').textContent));
-  check((await page.$$eval('#color-grid [data-color]', o => o.map(x => x.dataset.color))).join() === ',Green', 'color list narrowed to the part\'s colors');
-  await page.fill('#f-color', 'Grene');
-  await page.click('#part-form button[type=submit]');
-  check(/isn't one of Rebrickable's colors/.test(await page.textContent('#f-error')), 'made-up color refused');
-  await page.fill('#f-color', 'green');
-  await page.waitForSelector('#f-swatch .swatch');
-  check(true, 'color swatch shows for a known color');
-  await page.waitForFunction(() => /3069b-green/.test(document.querySelector('#f-img').src));
-  check(true, 'picture switches to the chosen color');
-  await page.click('#part-form button[type=submit]');
+  await page.fill('#find-q', '3001'); await page.waitForFunction(() => document.querySelector('#a-name').textContent === 'Brick 2 x 4');
+  await page.fill('#find-q', '3069b'); await page.waitForFunction(() => document.querySelector('#a-name').textContent === 'Tile 1 x 2 with Groove');
+  await page.waitForFunction(() => document.querySelector('#a-color').value === 'Green');
+  check(true, 'a part that comes in one color gets it by itself');
+  await page.waitForFunction(() => /3069b-green/.test(document.querySelector('#a-pic img').src));
+  check(true, 'with its picture in that color');
+  await page.click('#a-save');
   await page.fill('#q', 'groove');
   const grooveRow = await page.textContent('#parts-list .row');
   check(/3069b-green/.test(await page.getAttribute('#parts-list .row img.thumb', 'src')), 'saved part keeps the color picture');
@@ -183,23 +171,6 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   await page.click('#f-cancel');
   await page.click('#p-close');
   await page.evaluate(() => Store.deleteHolding(window.__old));
-  // A color Rebrickable has no picture for says so
-  await page.click('#add-part');
-  await page.fill('#f-number', '3069b');
-  await page.waitForFunction(() => /from Rebrickable|collection/.test(document.querySelector('#f-status').textContent));
-  await page.fill('#f-color', 'Red');
-  await page.waitForFunction(() => /no picture of this part in Red/.test(document.querySelector('#f-status').textContent));
-  check(true, 'missing color picture explained');
-  await page.click('#f-cancel');
-
-  // Unknown number: says so, keeps what you typed
-  await page.click('#add-part');
-  await page.fill('#f-name', 'My odd piece');
-  await page.fill('#f-number', 'nope');
-  await page.waitForFunction(() => /no part nope/.test(document.querySelector('#f-status').textContent));
-  check((await page.inputValue('#f-name')) === 'My odd piece', 'unknown part keeps typed name');
-  await page.click('#f-cancel');
-
   // Move a whole set's parts to a location
   await page.click('#tabs a[href="#sets"]'); await page.click('.card');
   await page.click('#rebuild'); await page.fill('#n-copies', '2'); await page.click('#rb-ok');
@@ -240,16 +211,16 @@ const indexURL = 'file://' + path.resolve(__dirname, '..', 'index.html');
   check(await page.isVisible('#part-places'), 'cancel goes back to the breakdown');
   // Add more of the same part to Bin 1, then more again: the second time adds to the first
   await page.click('#p-add');
-  check((await page.inputValue('#f-number')) === '3069b' && (await page.inputValue('#f-color')) === 'Green', 'add more is pre-filled');
-  await page.fill('#f-qty', '5'); await page.selectOption('#f-loc', { label: 'Bin 1' });
-  await page.click('#part-form button[type=submit]');
+  check(/3069b · Green/.test(await page.textContent('#a-fixed')) && !(await page.$('#find-q')), 'add more is pre-filled');
+  await page.fill('#a-n', '5'); await page.check('#a-known'); await page.uncheck('#a-same'); await page.selectOption('#a-one', { label: 'Bin 1' });
+  await page.click('#a-save');
   await page.waitForSelector('#part-places');
   check((await page.$$('#part-places .row')).length === 3 && /9 pieces/.test(await page.textContent('#dialog-body .big')), 'third place added, 9 in total');
   await page.click('#p-add');
-  await page.fill('#f-qty', '2'); await page.selectOption('#f-loc', { label: 'Bin 1' });
-  await page.click('#part-form button[type=submit]');
+  await page.fill('#a-n', '2'); await page.check('#a-known'); await page.uncheck('#a-same'); await page.selectOption('#a-one', { label: 'Bin 1' });
+  await page.click('#a-save');
   await page.waitForSelector('#part-places');
-  check((await page.$$('#part-places .row')).length === 3 && /Added 2 to the 5 already in Bin 1/.test(await page.textContent('#toast')),
+  check((await page.$$('#part-places .row')).length === 3 && /Added 2 × Tile 1 x 2 with Groove, Green: in Bin 1/.test(await page.textContent('#toast')),
     'same part in the same bin adds to it: ' + await page.textContent('#toast'));
   await page.click('#p-close');
   // Where filter: inside complete sets / one bin

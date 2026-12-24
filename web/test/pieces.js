@@ -22,6 +22,7 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
       const json = (b, status) => route.fulfill({ status: status || 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(b) });
       if (m && SETS[m[1]]) return json(m[2] ? { next: null, results: SETS[m[1]][1] } : { set_num: m[1], name: SETS[m[1]][0], year: 1990, theme_id: 1, num_parts: 1, set_img_url: '' });
       if (p.endsWith('/lego/colors/')) return json({ next: null, results: [RED, BLUE].map(c => ({ id: c[0], name: c[1], rgb: c[2] })) });
+      if (p.endsWith('/parts/3001/')) return json({ part_num: '3001', name: 'Brick 2 x 4', part_img_url: '' });
       return json({ next: null, results: [] }, m ? 404 : 200);
     });
     await page.goto('file://' + path.resolve(__dirname, '..', 'index.html'));
@@ -38,9 +39,9 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
   };
   const log = async (page, n, bin) => {
     await nav(page, 'parts'); await page.click('#add-part');
-    await page.fill('#f-number', '3001'); await page.fill('#f-name', 'Brick 2 x 4'); await page.fill('#f-color', 'Red');
-    await page.fill('#f-qty', String(n)); await page.selectOption('#f-loc', { label: bin });
-    await page.click('#part-form button[type=submit]'); await page.waitForFunction(() => !document.querySelector('#dialog').open);
+    await page.fill('#find-q', '3001'); await page.fill('#a-color', 'Red');
+    await page.fill('#a-n', String(n)); await page.check('#a-known'); await page.selectOption('#a-one', { label: bin });
+    await page.click('#a-save'); await page.waitForFunction(() => !document.querySelector('#dialog').open);
   };
   // in bins, not located, total, then what each set has found
   const counts = page => page.evaluate(() => {
@@ -54,7 +55,7 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
   const step = async (want, what) => { const got = await counts(page); check(got === want, what + ': ' + got); };
   await addSet(page, '1', 'parted'); await step('0,4,4 0/4', '1. Set A added in pieces');
   await log(page, 3, 'Bin 1'); await step('3,1,4 3/4', '2. 3 logged in Bin 1, total unchanged');
-  check(/3 pieces found\. 1 still not located/.test(await text(page, '#toast')), 'says what it did: ' + await text(page, '#toast'));
+  check(/Added 3 × Brick 2 x 4, Red: in Bin 1. They were already counted as not located, so your total stays the same/.test(await text(page, '#toast')), 'says what it did: ' + await text(page, '#toast'));
   await addSet(page, '2', 'parted'); await step('3,7,10 3/4 0/6', '3. Set B added in pieces');
   await log(page, 5, 'Bin 2'); await step('8,2,10 4/4 4/6', '4. 5 logged in Bin 2');
   await nav(page, 'parts');
@@ -72,10 +73,11 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
 
   // The set page: log from a line, reserve, lost, possible match
   await page.click('#set-missing .row:has-text("Round 1 x 1")'); await page.click('#ln-found');
-  check(/Only Police <Car>/.test(await page.$eval('#f-for', e => e.selectedOptions[0].textContent)), 'found from a set: reserved for it');
-  await page.fill('#f-qty', '2'); await page.selectOption('#f-loc', { label: 'Bin 1' });
+  check(/kept for this set/.test(await text(page, '#a-found')) && await page.isChecked('#a-known'), 'found from a set: reserved for it');
+  await page.fill('#a-n', '2'); await page.selectOption('#a-one', { label: 'Bin 1' });
   await page.screenshot({ path: out + '/42-found.png' });
-  await page.click('#part-form button[type=submit]');
+  await page.click('#a-save');
+  check(await page.evaluate(() => Store.data.holdings.some(h => h.source === '3-1' && h.quantity === 2)), 'for that set only');
   await page.waitForSelector('#ln-count');
   check(/2 of 5 located/.test(await text(page, '#ln-count')), 'back on the line: ' + await text(page, '#ln-count'));
   let total = await page.evaluate(() => Store.entries().reduce((s, h) => s + h.quantity, 0));
@@ -87,7 +89,7 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
   check(/2 of 2 located.*3 lost/.test(await text(page, '#dialog-body')) && !(await page.$('#ln-found')), 'all the missing ones lost: nothing left to find');
   await page.click('#ln-lost'); await page.fill('#lost-n', '1'); await page.click('#lost-form [type=submit]'); await page.click('#ln-close');
   check(await page.evaluate(() => Store.entries().reduce((s, h) => s + h.quantity, 0)) === total - 1 && /1 lost/.test(await text(page, '#set-progress')), 'a lost piece leaves the total');
-  await page.evaluate(() => { Store.addLoose({ partNumber: '3062a', partName: 'Old round', colorID: 1, colorName: 'Blue', quantity: 9 }); Store.addLoose({ partNumber: '3023', partName: 'Plate', quantity: 1 }); });
+  await page.evaluate(() => { const locationID = Store.data.locations[0].id; Store.addLoose({ locationID, partNumber: '3062a', partName: 'Old round', colorID: 1, colorName: 'Blue', quantity: 9 }); Store.addLoose({ locationID, partNumber: '3023', partName: 'Plate', quantity: 1 }); });
   check((await page.$$('#set-missing .hint')).length === 2 && /4 of 9/.test(await text(page, '#set-progress')), 'an older mold and an unknown color are only suggested');
   await page.click('#set-missing .row:has-text("Round 1 x 1")');
   await page.screenshot({ path: out + '/43-line.png' });
@@ -116,7 +118,7 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
   check(/Not located/.test(await text(page, '#dock')) && await page.evaluate(() => Store.entries().reduce((s, h) => s + h.quantity, 0)) === total - 1, 'misplaced: not located, total the same');
   await page.click('#dock .place-row:has-text("Not located")');
   check(/not located yet, for/.test(await text(page, '#dialog-body')), 'clicking "Not located" logs a found one');
-  await page.click('#f-cancel');
+  await page.click('#a-cancel');
 
   // Rebuild, take apart, delete
   const p2 = await open({ width: 390, height: 844 });
@@ -151,6 +153,19 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
   });
   check(old === '7,3,4 7,3,4 11', 'a set taken apart earlier: ' + old);
 
+  // Logged without a location: owned, not found, and not counted on top of what a set is missing
+  const nowhere = await p2.evaluate(() => {
+    Store.importJSON('{"holdings":[]}'); const bin = Store.addLocation('x').id, p = { partNumber: '1', partName: 'P', colorID: 4, colorName: 'Red', colorRGB: '', imageURL: '' }, seen = [];
+    const see = () => { const s = Store.data.sets[0], r = s ? Store.setSummary(s.id) : { found: 0 }; seen.push([Store.entries().reduce((a, h) => a + h.quantity, 0), Store.entries().filter(h => Store.placeOf(h).unlocated).reduce((a, h) => a + h.quantity, 0), r.found].join('/')); };
+    Store.addPieces(p, [{ quantity: 4, locationID: null }]); see();
+    const s = Store.importSet({ setNumber: '1-1', name: 'S' }, [Object.assign({ quantity: 10 }, p)], false, { status: 'parted' }).set; see();
+    const r = Store.addPieces(p, [{ quantity: 3, locationID: bin }], { found: true }); seen.push('+' + r.more); see();
+    Store.movePieces(Store.data.holdings.find(h => h.locationID).id, 2, { locationID: null }); see();
+    Store.rebuildSet(s.id, null, 1, true); see();
+    return seen.join(' ');
+  });
+  check(nowhere === '4/4/0 10/10/0 +0 10/7/3 10/9/1 10/0/0', 'pieces logged without a location: ' + nowhere);
+
   // Hundreds of random steps: a part's total is always the larger of logged and needed, plus complete sets
   const bad = await p2.evaluate(() => {
     let seed = 7; const rnd = n => (seed = (seed * 48271) % 2147483647) % n;
@@ -161,6 +176,11 @@ const SETS = { '1-1': ['Set A', [row('3001', 'Brick 2 x 4', ...RED, 4)]], '2-1':
       const sets = Store.data.sets, s = sets.length && sets[rnd(sets.length)], h = Store.data.holdings[rnd(Store.data.holdings.length || 1)];
       const was = total(); let same = false, what = rnd(11);
       if (what === 0 && sets.length < 6) Store.importSet({ setNumber: rnd(3) + '-1', name: 'S' }, parts.map(p => Object.assign({ quantity: 1 + rnd(5) }, p)), false, { status: rnd(2) ? 'parted' : 'complete', locationID: rnd(3) ? null : bins[0] });
+      else if (what === 1 && rnd(2)) { // some with no location, some found again
+        const p = parts[rnd(3)], k = Store.groupKey(p), n = Store.loggedNowhere(k), q = 1 + rnd(6), had = Store.data.holdings.reduce((a, x) => a + x.quantity, 0);
+        if (rnd(2)) Store.addPieces(p, [{ quantity: q, locationID: null }, { quantity: 1, locationID: bins[0] }]);
+        else { Store.addPieces(p, [{ quantity: q, locationID: bins[1] }], { found: true }); if (Store.data.holdings.reduce((a, x) => a + x.quantity, 0) !== had + Math.max(0, q - n)) return 'found ones counted twice'; }
+      }
       else if (what === 1) Store.addLoose(Object.assign({ quantity: rnd(6), locationID: bins[rnd(2)], source: s && s.status === 'parted' && rnd(2) ? Store.tagOf(s) : 'loose' }, parts[rnd(3)]));
       else if (what === 2 && s) { Store.moveSet(s.id, rnd(4)); same = true; }
       else if (what === 3 && s) { Store.partOutSet(s.id, rnd(2) ? bins[1] : null, 1 + rnd(2)); same = !Store.data.holdings.some(h => h.locationID) && !sets.some(x => x.status === 'parted'); }

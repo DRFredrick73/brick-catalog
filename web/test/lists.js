@@ -81,8 +81,8 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   // Buying some
   await page.click('#want-list .row:has-text("Brick")'); await page.screenshot({ path: out + '/61-part.png' });
   await page.click('#w-got');
-  check(await page.inputValue('#f-color') === 'Blue' && await page.inputValue('#f-number') === '3001', '"I got some" fills in the part');
-  await page.fill('#f-qty', '4'); await page.selectOption('#f-loc', 'A'); await page.click('#part-form [type=submit]');
+  check(/3001 · Blue/.test(await text('#a-fixed')), '"I got some" fills in the part');
+  await page.fill('#a-n', '4'); await page.check('#a-known'); await page.selectOption('#a-one', 'bin:A'); await page.click('#a-save');
   await page.waitForSelector('#w-close'); check(/2 to buy/.test(await text('#dialog-body .big')), 'and fewer are left to buy');
   await page.fill('#w-each', '3'); await page.click('#w-edit [type=submit]');
   check(await tiles() === '23,15,3,2,5', 'needing fewer: ' + await tiles());

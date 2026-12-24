@@ -38,7 +38,7 @@
       ? '<span class="swatch" style="background:#' + esc(rgb.replace("#", "")) + '"></span>' : "";
   }
   function locationOptions(selectedID, extra) {
-    var opts = extra != null ? extra : '<option value="">No bin yet</option>';
+    var opts = extra != null ? extra : '<option value="">Not located</option>';
     return opts + Store.data.locations.slice().sort(byName).map(function (l) {
       return '<option value="' + esc(l.id) + '"' + (l.id === selectedID ? " selected" : "") + ">" + esc(l.name) +
         (l.purpose ? " · " + esc(l.purpose) : "") + "</option>";
@@ -88,16 +88,15 @@
     if (p.unlocated) return "Not located";
     if (p.set) return "In set " + p.set.setNumber;
     var loc = Store.location(p.locationID);
-    return loc ? loc.name : "No bin yet";
+    return loc ? loc.name : "Not located";
   }
-  // Does an entry match the Location filter? "" all, "none", "sets" (inside complete sets),
+  // Does an entry match the Location filter? "" all, "sets" (inside complete sets),
   // "unlocated" (owned, but nobody knows where), or a location id.
   function matchesPlace(h, filter) {
     if (!filter) return true;
     var p = Store.placeOf(h);
     if (filter === "sets") return !!p.set;
     if (filter === "unlocated") return !!p.unlocated;
-    if (filter === "none") return !p.set && !p.locationID && !p.unlocated;
     return p.locationID === filter;
   }
 
@@ -176,23 +175,20 @@
       main.innerHTML = '<div class="empty-state"><h1>No parts yet</h1>' +
         "<p>Add parts one at a time, or add a whole set by its number and get every part at once.</p>" +
         '<p class="bar" style="justify-content:center"><button class="primary" id="add-part">Add a part</button>' +
-        '<button id="add-many">Add many…</button>' +
         '<a class="btn" href="#sets" style="text-decoration:none">Add a set</a></p></div>';
-      on($("#add-part"), "click", function () { editHolding(null); });
-      on($("#add-many"), "click", function () { addMany(); });
+      on($("#add-part"), "click", function () { addPart(); });
       return;
     }
     main.innerHTML =
       '<div class="stats" id="stats"></div><div class="bin-strip" id="bin-strip"></div>' +
-      '<div class="head-row"><h1 id="parts-title"></h1><span class="bar" style="margin:0"><button id="add-many">Add many…</button><button class="primary" id="add-part">+ Add part</button></span></div>' +
+      '<div class="head-row"><h1 id="parts-title"></h1><button class="primary" id="add-part">+ Add part</button></div>' +
       '<div class="bar">' +
       '<label class="grow">Search<input id="q" type="search" placeholder="Name, number, or color" value="' + esc(partsState.q) + '"></label>' +
       (partsState.source ? '<button id="clear-source">Only set ' + esc(partsState.source) + " ✕</button>" : "") +
       "</div>" +
       '<div class="parts-split"><div><ul class="list" id="parts-list"></ul><div id="parts-more"></div></div>' +
       '<aside class="dock" id="dock" aria-label="Selected part"></aside></div>';
-    on($("#add-part"), "click", function () { editHolding(null); });
-    on($("#add-many"), "click", function () { addMany(); });
+    on($("#add-part"), "click", function () { addPart(); });
     $all("#bin-strip, #stats").forEach(function (box) {
       on(box, "click", function (e) {
         var b = e.target.closest("[data-filter]");
@@ -245,7 +241,7 @@
         var p = Store.placeOf(h);
         var loc = Store.location(p.locationID);
         var kept = h.source && h.source !== "loose" && !p.set ? Store.piecedSets().find(function (s) { return Store.tagOf(s) === h.source; }) : null;
-        var sub = p.unlocated ? "Needed by " + esc(waitingFor(g.key)) : p.set ? esc(p.set.name) + (loc ? " · kept at " + esc(loc.name) : "") + " (complete set)"
+        var sub = h.unlocated ? "Needed by " + esc(waitingFor(g.key)) : p.unlocated ? "Logged without a location" : p.set ? esc(p.set.name) + (loc ? " · kept at " + esc(loc.name) : "") + " (complete set)"
           : (kept ? "Reserved for " + esc(kept.name) : h.source !== "loose" ? "From set " + esc(h.source) : "Loose") + (loc && loc.purpose ? " · " + esc(loc.purpose) : "");
         return '<li class="row place-row" tabindex="0" data-id="' + esc(h.id) + '">' +
           '<div><div class="name">' + placeDot(h) + esc(placeLabel(h)) + '</div><div class="meta">' + sub + "</div>" +
@@ -264,14 +260,11 @@
     var key = g.key;
     var back = function () { openPart(key); };
     on($("#p-close", root), "click", closeDialog);
-    bindRows($("#part-places", root), function (id) { editHolding(id, null, docked ? null : back); });
+    bindRows($("#part-places", root), function (id) { editHolding(id, docked ? null : back); });
     on($("#p-move", root), "click", function () { movePart(key, docked ? closeDialog : back); });
     on($("#p-add", root), "click", function () {
       var first = g.holdings[0];
-      editHolding(null, {
-        partNumber: first.partNumber, partName: first.partName, colorName: first.colorName,
-        colorID: first.colorID, colorRGB: first.colorRGB, imageURL: g.imageURL
-      }, docked ? null : back);
+      addPart({ line: Object.assign({}, first, { imageURL: g.imageURL }), back: docked ? null : back });
     });
   }
   function canMove(h) { return !h.unlocated && h.quantity > 0; }
@@ -300,7 +293,7 @@
           toEl.innerHTML = '<option value="">Pick a place</option>' +
             Store.data.locations.filter(function (l) { return p.set || l.id !== p.locationID; }).sort(byName).map(function (l) {
               return '<option value="bin:' + esc(l.id) + '">' + esc(l.name) + (l.purpose ? " · " + esc(l.purpose) : "") + "</option>";
-            }).join("") + (p.set || p.locationID ? '<option value="bin:">No bin yet</option>' : "") +
+            }).join("") + (p.set || p.locationID ? '<option value="bin:">Not located</option>' : "") +
             (sets.length ? '<optgroup label="Inside a complete set">' + sets.map(function (s) {
               return '<option value="set:' + esc(s.id) + '">' + esc(s.name) + " (" + esc(s.setNumber) + ")</option>";
             }).join("") + "</optgroup>" : "");
@@ -320,7 +313,7 @@
           if (!n) { toast("Nothing was moved. That place may have changed meanwhile."); return; }
           var filled = left - totalMissing(Store.gaps());
           toast("Moved " + num(n) + " to " + name + "." + (filled > 0 ? " A set was waiting for " + num(filled) + " of them, so fewer are not located now." : ""));
-          if (filled < 0) askAboutMissing(before, place, intoSet ? name : "");
+          if (filled < 0 && to !== "bin:") askAboutMissing(before, place, intoSet ? name : "");
         });
       });
   }
@@ -341,7 +334,7 @@
   }
   function placeColor(h) {
     var p = Store.placeOf(h);
-    return p.unlocated ? UNLOCATED_COLOR : p.set ? SET_COLOR : p.locationID ? binColor(p.locationID) : NONE_COLOR;
+    return p.unlocated ? UNLOCATED_COLOR : p.set ? SET_COLOR : binColor(p.locationID);
   }
   function placeDot(h) { return '<span class="dot" style="background:' + placeColor(h) + '"></span>'; }
   function stackedBar(rows) {
@@ -351,16 +344,15 @@
     }).join("") + "</div>";
   }
 
-  // Counts for every place, over the whole collection: bins, inside complete sets, no bin yet, not located.
+  // Counts for every place, over the whole collection: bins, inside complete sets, not located.
   function placeCounts() {
-    var c = { "": 0, sets: 0, none: 0, unlocated: 0 };
+    var c = { "": 0, sets: 0, unlocated: 0 };
     Store.entries().forEach(function (h) {
       var p = Store.placeOf(h);
       c[""] += h.quantity;
       if (p.unlocated) c.unlocated += h.quantity;
       else if (p.set) c.sets += h.quantity;
-      else if (p.locationID) c[p.locationID] = (c[p.locationID] || 0) + h.quantity;
-      else c.none += h.quantity;
+      else c[p.locationID] = (c[p.locationID] || 0) + h.quantity;
     });
     return c;
   }
@@ -372,13 +364,13 @@
     var complete = sets.filter(function (s) { return s.status === "complete"; }).length;
     $("#stats").innerHTML =
       stat("Pieces", num(c[""]), num(partGroups().length) + " kinds", "", "") +
-      stat("In bins", num(c[""] - c.sets - c.none - c.unlocated), num(locs.length) + (locs.length === 1 ? " location" : " locations")) +
+      stat("In bins", num(c[""] - c.sets - c.unlocated), num(locs.length) + (locs.length === 1 ? " location" : " locations")) +
       stat("Inside complete sets", num(c.sets), "stay with their set", "orange", "sets") +
       (c.unlocated || partsState.locationID === "unlocated" ? stat("Not located", num(c.unlocated), "yours, still to find", "", "unlocated") : "") +
       stat("Sets", num(sets.length), num(complete) + " complete · " + num(sets.length - complete) + " in pieces");
     $("#bin-strip").innerHTML = locs.map(function (l) {
       return binCard(l.id, l.name, l.purpose || "No description yet", c[l.id] || 0, c[""]);
-    }).join("") + (locs.length && c.none ? binCard("none", "No bin yet", "Logged without a bin", c.none, c[""]) : "");
+    }).join("");
   }
   function binCard(filter, name, purpose, n, total) {
     var on = partsState.locationID === filter;
@@ -462,15 +454,14 @@
 
   // "20 in bins · 4 inside complete sets", when a part is in both kinds of place.
   function splitLine(holdings) {
-    var inSets = 0, loose = 0, nowhere = 0, unlocated = 0;
+    var inSets = 0, loose = 0, unlocated = 0;
     holdings.forEach(function (h) {
       var p = Store.placeOf(h);
-      if (p.unlocated) unlocated += h.quantity; else if (p.set) inSets += h.quantity; else if (p.locationID) loose += h.quantity; else nowhere += h.quantity;
+      if (p.unlocated) unlocated += h.quantity; else if (p.set) inSets += h.quantity; else loose += h.quantity;
     });
     var parts = [];
     if (loose) parts.push(num(loose) + " in bins");
     if (inSets) parts.push(num(inSets) + " inside complete sets");
-    if (nowhere) parts.push(num(nowhere) + " with no bin yet");
     if (unlocated) parts.push(num(unlocated) + " not located");
     return parts.length > 1 ? '<div class="muted">' + parts.join(" · ") + "</div>" : "";
   }
@@ -536,9 +527,11 @@
     return String(q || "").trim().replace(/\s+/g, " ").replace(/(\d)\s*[x×]\s*(?=\d)/gi, "$1 x ");
   }
   // Parts already in the collection that match every word, one per part number.
-  function ownedParts(q) {
+  // Only those in one color, if colorID is given.
+  function ownedParts(q, colorID) {
     var words = q.toLowerCase().split(" "), byNumber = {}, list = [];
     Store.entries().forEach(function (h) {
+      if (colorID >= 0 && h.colorID !== colorID) return;
       var k = h.partNumber.toLowerCase();
       var p = byNumber[k];
       if (!p) {
@@ -553,49 +546,85 @@
     return list.sort(function (a, b) { return b.owned - a.owned; });
   }
 
-  // The "Find a part" box at the top of Add part. Calls pick(part) with the one chosen.
+  // What someone typed to find a part: "red 2x2 bricks" -> { q: "brick 2 x 2", color: Red }, the way Rebrickable
+  // names parts. hint: a word like "gray" that could be several colors.
+  var LOOSE_COLORS = ["gray", "purple", "pink", "brown", "azure", "lavender", "nougat", "gold", "silver", "turquoise", "aqua"];
+  function readQuery(text, colors) {
+    var t = " " + text.toLowerCase().replace(/grey/g, "gray").replace(/[,“”"]/g, " ").replace(/\s+/g, " ").trim() + " ", color = null, hint = "";
+    t = t.replace(/ (\d+) by (?=\d)/g, " $1 x ").replace(/ (?:transparent|translucent|clear|trans)[ -](?=[a-z])/g, " trans-");
+    var cut = function (word) { var i = t.indexOf(" " + word + " "); if (i < 0) return false; t = t.slice(0, i) + t.slice(i + word.length + 1); return true; };
+    color = colors.slice().sort(function (a, b) { return b.name.length - a.name.length; }).find(function (c) { return c.id >= 0 && c.id !== Rebrickable.ANY_COLOR && cut(c.name.toLowerCase()); }) || null;
+    if (!color) t = t.replace(/ trans-/g, " trans ");
+    if (!color && cut("clear")) color = colors.find(function (c) { return /^trans-clear$/i.test(c.name); }) || null;
+    if (!color && colors.length) hint = LOOSE_COLORS.find(cut) || "";
+    var q = tidySearch(t), size = /(?:^| )(\d+(?:\/\d+)?(?: x \d+(?:\/\d+)?)+)(?= |$)/.exec(q);
+    q = q.split(" ").map(function (w) { return /^[a-z]{4,}$/.test(w) && /[^siu]s$/.test(w) ? w.slice(0, -1) : w; }).join(" ");
+    if (size) { // the kind of part first, then its size, then the rest
+      var words = q.replace(size[1], " ").trim().split(/\s+/).filter(Boolean);
+      q = (words.length ? words.join(" ") + " " : "") + size[1];
+    }
+    return { q: q.trim(), color: color, hint: hint };
+  }
+
+  // The "Find a part" box. Calls pick(part) with the one chosen.
+  // options, for the Add part form: { read(text): what to search for, as readQuery gives it; auto(part or null, query):
+  // the one that's clearly meant, without a click; changed(): the text isn't what was picked anymore }.
   var FIND_STEP = 24;
-  function bindPartSearch(root, pick) {
+  function bindPartSearch(root, pick, options) {
     var input = $("#find-q", root), box = $("#find-results", root), note = $("#find-status", root);
-    var timer = null, run = 0, last = "";
+    var timer = null, run = 0, last = "", form = options || null, asked = { q: "", color: null, hint: "" };
     var found = [], next = null, shown = FIND_STEP;
 
     function clear() { run++; last = ""; found = []; next = null; box.innerHTML = ""; note.textContent = ""; }
     function draw(busy) {
       box.innerHTML = found.slice(0, shown).map(function (p, i) {
+        var c = p.color || asked.color;
         return '<li><button type="button" class="find-row" data-i="' + i + '">' + img(p.imageURL, "thumb") +
           '<span><span class="name">' + esc(p.name) + '</span><span class="muted small">' + esc(p.partNumber) +
-          (p.color ? " · " + swatch(p.color.rgb) + esc(p.color.name) : "") + (p.owned ? " · you have " + num(p.owned) : "") + "</span></span></button></li>";
+          (c && !p.otherColors ? " · " + swatch(c.rgb) + esc(c.name) : "") + (p.owned ? " · you have " + num(p.owned) : "") + "</span></span></button></li>";
       }).join("") + (!busy && (found.length > shown || next)
         ? '<li><button type="button" id="find-more">Show more</button></li>' : "");
       $all(".find-row", box).forEach(function (b) {
-        on(b, "click", function () { var p = found[+b.dataset.i]; input.value = ""; clear(); pick(p); });
+        on(b, "click", function () { var p = found[+b.dataset.i], a = asked; clear(); input.value = form ? p.partNumber : ""; if (form) last = p.partNumber; pick(p, a); });
       });
       on($("#find-more", box), "click", function () {
         shown += FIND_STEP;
         if (found.length >= shown || !next) { draw(); return; }
-        load(last, next);
+        load(next);
       });
     }
-    function load(q, page) {
-      var mine = ++run;
+    // Asks Rebrickable: an element number, then (in the form) a part number, then words.
+    async function ask(q, key, page) {
+      var tryOne = function (p) { return p.catch(function (e) { if (e.code === "notFound") return null; throw e; }); };
+      if (!page && Rebrickable.looksLikeElement(q)) {
+        // One part in one color: nothing else to look for.
+        var e = await tryOne(Rebrickable.getElement(q, key));
+        if (e) return { parts: [Object.assign(e, { element: q })], next: null };
+      }
+      if (!page && form && /^\d[\w.-]*$/.test(q)) {
+        var p = await tryOne(Rebrickable.getPart(q, key));
+        if (p) return { parts: [p], next: null };
+      }
+      var color = asked.color ? asked.color.id : -1, r = await Rebrickable.searchParts(q, key, page, color);
+      if (r.parts.length || page || color < 0) return r;
+      // Not in that color. Say so, and show what there is.
+      r = await Rebrickable.searchParts(q, key);
+      r.parts.forEach(function (x) { x.otherColors = true; });
+      return r;
+    }
+    function load(page) {
+      var mine = ++run, q = asked.q;
       draw(true);
       note.textContent = "Searching…";
-      var key = Store.getSetting("apiKey", "");
-      var element = page || !Rebrickable.looksLikeElement(q) ? Promise.resolve(null)
-        : Rebrickable.getElement(q, key).catch(function (e) { if (e.code === "notFound") return null; throw e; });
-      element.then(function (e) {
-        // One part in one color: nothing else to look for.
-        if (e) return { parts: [Object.assign(e, { element: q })], next: null };
-        return Rebrickable.searchParts(q, key, page);
-      }).then(function (r) {
+      ask(q, Store.getSetting("apiKey", ""), page).then(function (r) {
         if (mine !== run) return; // typed something else meanwhile
         var have = {};
         found.forEach(function (p) { have[p.partNumber.toLowerCase()] = true; });
         found = found.concat(r.parts.filter(function (p) { return !have[p.partNumber.toLowerCase()]; }));
         next = r.next;
-        note.textContent = found.length ? "Pick the one that matches your part."
-          : "No part matches. Try fewer words, like “plate 2 x 4” or “wheel”.";
+        note.textContent = !found.length ? "No part matches. Try fewer words, like “plate 2 x 4” or “wheel”."
+          : found[0].otherColors ? "Nothing like this in " + asked.color.name + ". These come in other colors." : "Pick the one that matches your part.";
+        if (!page) settle();
         draw();
       }).catch(function (err) {
         if (mine !== run) return;
@@ -604,40 +633,385 @@
           ? "Add your free Rebrickable API key in Settings to search every LEGO part." +
             (found.length ? " These are from your collection." : "")
           : err.message;
+        if (!page) settle();
         draw();
       });
     }
+    // In the form: the only match, or the one with exactly this number or name, is chosen right away.
+    function settle() {
+      if (!form) return;
+      var is = function (p) { return p.partNumber.toLowerCase() === asked.q || p.name.toLowerCase() === asked.q; };
+      var best = found.find(function (p) { return !p.otherColors && is(p); }) || (found.length === 1 ? found[0] : null);
+      if (best) {
+        found = found.filter(function (p) { return p !== best; });
+        if (/^\d[\w.-]*$/.test(asked.q)) { found = []; next = null; }
+        note.textContent = found.length ? "Not this one? Pick another." : "";
+      }
+      form.auto(best || null, asked, !found.length && !best);
+    }
     function search() {
       clearTimeout(timer);
-      var q = tidySearch(input.value);
+      var q = form ? input.value.trim() : tidySearch(input.value);
       if (q === last) return;
-      if (q.length < 2) { clear(); return; }
-      last = q; next = null; shown = FIND_STEP;
-      found = ownedParts(q).slice(0, 5);
-      load(q, null);
+      if (form) form.changed();
+      asked = form ? form.read(q) : { q: q, color: null, hint: "" };
+      found = []; next = null; shown = FIND_STEP;
+      if (asked.q.length < 2) {
+        clear(); last = q;
+        if (asked.color) note.textContent = asked.color.name + ", and which part? Like “" + asked.color.name.toLowerCase() + " 2x2 brick”.";
+        return;
+      }
+      last = q;
+      found = ownedParts(asked.q, asked.color ? asked.color.id : -1).slice(0, 5);
+      load(null);
     }
     on(input, "input", function () { clearTimeout(timer); timer = setTimeout(search, 600); });
     on(input, "keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); search(); } });
+    return { search: search, again: function () { if (last && /[a-z]{3}/i.test(last)) { last = ""; search(); } }, settled: function (text) { clearTimeout(timer); input.value = last = text; } };
   }
 
-  // Edit one entry (id), or add loose parts (no id), optionally pre-filled (prefill).
-  // back: what to show when done, instead of just closing (the part's breakdown).
-  // batch: adding one part after another: { locationID, count, said }, where the last one went, how many so far, what happened.
-  function editHolding(id, prefill, back, batch) {
-    if (id && id.indexOf("unlocated|") === 0) {
+  // ---------- Add part ----------
+  // One field after another: the part, its color, how many, and where (the owner's wireframe, Dec 2026).
+  // o: { line: a part and color that are already known, found: a sentence, when these were not located until now,
+  //   source: the set in pieces they're for, back: what to show when done, draft and files: what was entered before
+  //   Batch was ticked, or unticked, said and count: when adding one part after another, place: the last one's location }.
+  var BRICK = '<svg viewBox="0 0 34 24" aria-hidden="true"><path d="M5 4h8v4H5zM21 4h8v4h-8zM1 8h32v14H1z"/></svg>';
+  function addPart(o) {
+    o = o || {};
+    var st = o.draft || { text: "", part: null, color: undefined, wanted: null, typed: "", n: "1", known: !!(o.found || o.place), split: false, one: o.place || "", rows: [], byHand: false, name: "" };
+    var fixed = !!o.line, comes = null, all = [], list = null, run = 0, loading = false; // comes: the colors the part comes in, when known
+    if (fixed) {
+      st.part = { partNumber: o.line.partNumber, name: o.line.partName, imageURL: o.line.imageURL };
+      st.color = o.line.colorID >= 0 ? { id: o.line.colorID, name: o.line.colorName, rgb: o.line.colorRGB, imageURL: o.line.imageURL } : null;
+    }
+    var done = function () { if (o.back) o.back(); else closeDialog(); };
+    openDialog('<div class="add-head"><h2 id="a-name"></h2>' + (fixed ? "" : '<label class="check"><input type="checkbox" id="a-batch"> Batch</label>') + "</div>" +
+      (o.said ? '<p class="added" id="a-added" role="status">✓ ' + esc(o.said) + (o.count > 1 ? " " + num(o.count) + " parts added so far." : "") + "</p>" : "") +
+      (o.found ? '<p style="margin:0" id="a-found">' + esc(o.found) + "</p>" : "") +
+      '<form id="a-form" autocomplete="off"><div class="a-pic" id="a-pic"></div>' +
+      (fixed ? '<p class="muted" id="a-fixed"></p>' :
+        '<div><label>Element ID<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="3001"></label>' +
+        '<p class="muted small" id="find-status" role="status"></p><ul id="find-results"></ul>' +
+        '<button type="button" id="a-hand" hidden>Add it by hand</button><label id="a-hand-box" hidden>Name<input id="a-hand-name" placeholder="Brick 2 x 4"></label></div>' +
+        '<div id="a-step-color" hidden><label for="a-color">Color</label><div class="a-combo" id="a-combo"><span id="a-swatch"></span><input id="a-color" role="combobox" aria-expanded="false" aria-controls="a-colors" autocomplete="off" spellcheck="false" placeholder="Red">' +
+        '<button type="button" id="a-open" tabindex="-1" aria-label="Show the colors">▾</button></div><ul class="a-list" id="a-colors" role="listbox" aria-label="Colors" hidden></ul>' +
+        '<p class="small" id="a-color-note" role="status"></p></div>') +
+      '<div id="a-step-n" hidden><label>Quantity<input id="a-n" type="number" min="1" max="100000" inputmode="numeric"></label>' +
+      '<div class="a-checks"><label class="check"><input type="checkbox" id="a-known"> Location known</label><label class="check" id="a-split-box"><input type="checkbox" id="a-split"> Different locations</label></div>' +
+      '<div id="a-places" style="display:grid;gap:10px"></div><button type="button" id="a-more">+ Add location</button><p class="muted small" id="a-rest" role="status"></p>' +
+      '<label class="check" id="a-same-box"><input type="checkbox" id="a-same" checked> <span></span></label></div>' +
+      '<p class="error" id="a-error" role="alert" hidden></p>' +
+      '<div class="actions"><button type="button" id="a-cancel">' + (o.count ? "Done" : "Cancel") + "</button>" +
+      // Enter presses the main button: while adding many, that's the one that goes on.
+      (fixed ? "" : '<button type="button" id="a-other" hidden>' + (o.count ? "Save and finish" : "Save and add another") + "</button>") +
+      '<button class="primary" type="submit" id="a-save" hidden>' + (o.count ? "Save and add another" : "Save") + "</button></div></form>", function (root) {
+      var q = $("#find-q", root), colorEl = $("#a-color", root), nEl = $("#a-n", root), finder = null;
+      var total = function () { return Math.min(100000, Math.max(0, parseInt(st.n, 10) || 0)); };
+      var fail = function (text, el) { var e = $("#a-error", root); e.textContent = text; e.hidden = !text; if (el) el.focus(); };
+      var picture = function () { return st.color && st.color.imageURL || (st.part ? st.part.imageURL : ""); };
+
+      // ---- What's shown, from what's chosen so far
+      function draw() {
+        var name = $("#a-name", root);
+        name.textContent = st.part ? st.part.name || "Type its name" : "No brick selected";
+        name.className = st.part ? "" : "muted";
+        $("#a-pic", root).innerHTML = picture() ? '<img alt="" src="' + esc(picture()) + '" onerror="this.style.visibility=\'hidden\'">' : BRICK;
+        if (fixed) $("#a-fixed", root).innerHTML = esc(st.part.partNumber) + " · " + (st.color ? swatch(st.color.rgb) + esc(st.color.name) : "color not written down");
+        else {
+          $("#a-step-color", root).hidden = !st.part;
+          $("#a-hand-box", root).hidden = !st.byHand;
+          $("#a-swatch", root).innerHTML = st.color ? swatch(st.color.rgb) : "";
+          $("#a-combo", root).classList.toggle("known", !!(st.color && swatch(st.color.rgb)));
+        }
+        var ready = !!st.part && st.color !== undefined;
+        $("#a-step-n", root).hidden = $("#a-save", root).hidden = !ready;
+        if ($("#a-other", root)) $("#a-other", root).hidden = !ready;
+        drawPlaces();
+      }
+
+      // ---- Color: only the ones this part comes in
+      function choices() {
+        if (!comes) return sortForGrid(all);
+        return comes.map(function (x) { var c = all.find(function (y) { return y.id === x.colorID; }); return c ? Object.assign({ imageURL: x.imageURL, elements: x.elements }, c) : null; }).filter(Boolean);
+      }
+      function drawList(open, typed) {
+        var word = String(typed || "").trim().toLowerCase().replace(/grey/g, "gray");
+        list = choices().filter(function (c) { return !word || c.name.toLowerCase().indexOf(word) >= 0; });
+        var ul = $("#a-colors", root);
+        ul.innerHTML = list.map(function (c, i) {
+          return '<li><button type="button" role="option" tabindex="-1" data-i="' + i + '" aria-selected="' + !!(st.color && st.color.id === c.id) + '">' + swatch(c.rgb) + "<span>" + esc(c.name) + "</span></button></li>";
+        }).join("") + (word ? "" : '<li><button type="button" role="option" tabindex="-1" data-i="none" aria-selected="' + (st.color === null) + '"><span class="no-color">?</span><span>Not sure</span></button></li>');
+        ul.hidden = !open || loading || !ul.innerHTML;
+        colorEl.setAttribute("aria-expanded", String(!ul.hidden));
+      }
+      function noteColor(html) { $("#a-color-note", root).innerHTML = html || ""; }
+      function setColor(c) {
+        st.color = c; st.wanted = null; st.typed = c ? c.name : c === null ? "Not sure" : st.typed;
+        colorEl.value = st.typed;
+        drawList(false);
+        noteColor(c && c.elements && c.elements.length ? '<span class="muted">LEGO element ' + esc(c.elements.slice(0, 3).join(", ")) + "</span>" : "");
+        fail(""); draw();
+        if (c && !c.imageURL) colorPicture(c);
+      }
+      function colorPicture(c) {
+        var key = Store.getSetting("apiKey", ""), n = st.part.partNumber;
+        var mine = Store.data.holdings.find(function (h) { return h.colorID === c.id && h.imageURL && h.partNumber.toLowerCase() === n.toLowerCase(); });
+        if (mine) { c.imageURL = mine.imageURL; draw(); return; }
+        if (!key || st.byHand) return;
+        Rebrickable.getPartColorImage(n, c.id, key).then(function (url) { if (url && st.color === c) { c.imageURL = url; draw(); } }).catch(function () { /* the plain picture stays */ });
+      }
+      // A color this part doesn't come in: say so, and offer the one it comes in most.
+      function noColor(name) {
+        var best = choices()[0], known = findColor(all, name);
+        st.color = undefined; st.typed = name;
+        colorEl.value = name;
+        if (!all.length) { noteColor('<span class="error">The colors couldn\'t be loaded. Check the Rebrickable API key in Settings, or choose “Not sure”.</span>'); drawList(true); draw(); return; }
+        noteColor('<span class="error">' + (known ? "This part doesn't come in " + esc(known.name) + "." : "No color “" + esc(name) + "”.") + "</span>" +
+          (comes && best ? ' <button type="button" id="a-common">' + swatch(best.rgb) + "Use " + esc(best.name) + ", " + (choices().length > 1 ? "its most common" : "its only color") + "</button>" : ""));
+        on($("#a-common", root), "click", function () { setColor(best); nEl.select(); });
+        draw();
+      }
+      // What was typed in Color, once it's finished.
+      function readColor() {
+        var name = colorEl.value.trim().replace(/grey/gi, "gray");
+        if (st.color !== undefined && st.typed.toLowerCase() === name.toLowerCase()) return true;
+        if (!name) { st.color = undefined; st.typed = ""; noteColor(""); draw(); return false; }
+        if (/^not sure$/i.test(name)) { setColor(null); return true; }
+        var c = findColor(choices(), name);
+        if (c) { setColor(c); return true; }
+        noColor(name);
+        return false;
+      }
+      // Colors arrive after the part does. Then the color that was typed along with it can be filled in.
+      async function loadPartColors() {
+        var mine = ++run, part = st.part, key = Store.getSetting("apiKey", "");
+        comes = null; loading = true; drawList(false);
+        if (!all.length) { all = await loadColors(); if (mine !== run) return; }
+        if (key && !st.byHand) {
+          noteColor('<span class="muted">Looking up its colors…</span>');
+          try { var got = await Rebrickable.getPartColors(part.partNumber, key); if (mine !== run) return; if (got.length) comes = got; }
+          catch (e) { if (mine !== run) return; /* every color, then */ }
+          noteColor("");
+        }
+        loading = false;
+        var here = choices();
+        if (st.color) { // chosen already: only its picture and element numbers can be new
+          var same = here.find(function (c) { return c.id === st.color.id; });
+          if (same) setColor(Object.assign({}, same, { imageURL: same.imageURL || st.color.imageURL })); else if (comes && !part.color) noColor(st.color.name); else setColor(st.color);
+          return;
+        }
+        if (st.color === null) return;
+        if (st.wanted) {
+          var c = st.wanted.color && here.find(function (x) { return x.id === st.wanted.color.id; });
+          if (c) { setColor(c); return; }
+          if (st.wanted.color) { noColor(st.wanted.color.name); return; }
+          if (st.wanted.hint && here.some(function (x) { return x.name.toLowerCase().indexOf(st.wanted.hint) >= 0; })) { colorEl.value = st.wanted.hint; drawList(true, st.wanted.hint); return; }
+        }
+        if (comes && here.length === 1) { setColor(here[0]); return; }
+        if (document.activeElement === colorEl) drawList(true, colorEl.value);
+      }
+
+      // ---- The part
+      function setPart(p, asked) {
+        st.part = p; st.byHand = false; st.color = undefined; st.typed = ""; colorEl.value = "";
+        st.wanted = asked && (asked.color || asked.hint) ? { color: asked.color, hint: asked.hint } : null;
+        if (p.color) st.color = Object.assign({ imageURL: p.imageURL }, p.color);
+        $("#a-hand", root).hidden = true;
+        noteColor(""); fail(""); draw(); loadPartColors();
+      }
+      if (!fixed) {
+        finder = bindPartSearch(root, function (p, asked) { setPart(p, asked); colorEl.focus(); }, {
+          read: function (text) { return readQuery(text, all); },
+          changed: function () { run++; st.part = null; st.byHand = false; st.color = undefined; st.wanted = null; $("#a-hand", root).hidden = true; draw(); },
+          auto: function (p, asked, nothing) { if (p) setPart(p, asked); else $("#a-hand", root).hidden = !nothing; }
+        });
+        q.value = st.text || (st.part ? st.part.partNumber : "");
+        if (st.part) finder.settled(q.value); else if (q.value) q.dispatchEvent(new Event("input"));
+        on(q, "input", function () { st.text = q.value; });
+        // Moving on: the field shows the number of the part that was found.
+        on(q, "change", function () { if (st.part && !st.byHand && !$("#find-status", root).textContent.match(/^Searching/)) { st.text = st.part.partNumber; finder.settled(st.text); } });
+        on($("#a-hand", root), "click", function () {
+          var typed = q.value.trim(), number = /^\S*\d\S*$/.test(typed);
+          st.part = { partNumber: number ? typed : "?", name: number ? "" : typed, imageURL: "" }; st.byHand = true; st.name = st.part.name;
+          $("#a-hand", root).hidden = true; $("#find-status", root).textContent = "";
+          draw(); $("#a-hand-name", root).value = st.name; $("#a-hand-name", root).focus(); loadPartColors();
+        });
+        $("#a-hand-name", root).value = st.name;
+        on($("#a-hand-name", root), "input", function (e) { st.name = st.part.name = e.target.value.trim(); $("#a-name", root).textContent = st.name || "Type its name"; });
+        colorEl.value = st.typed;
+        on(colorEl, "focus", function () { colorEl.select(); drawList(true); });
+        on(colorEl, "input", function () {
+          var c = findColor(choices(), colorEl.value);
+          st.color = c || undefined; st.typed = c ? c.name : "";
+          noteColor(""); draw(); drawList(true, colorEl.value);
+          if (c && !c.imageURL) colorPicture(c);
+        });
+        on(colorEl, "keydown", function (e) {
+          if (e.key === "Escape" && !$("#a-colors", root).hidden) { e.preventDefault(); drawList(false); }
+          if (e.key === "ArrowDown") { e.preventDefault(); drawList(true, st.color ? "" : colorEl.value); var b = $("#a-colors button", root); if (b) b.focus(); }
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          if (!findColor(choices(), colorEl.value) && colorEl.value.trim() && list && list.length) setColor(list[0]); else if (!readColor()) return;
+          nEl.select();
+        });
+        on($("#a-colors", root), "keydown", function (e) {
+          var step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0, all = $all("#a-colors button", root), to = all[all.indexOf(document.activeElement) + step];
+          if (step) { e.preventDefault(); (to || (step < 0 ? colorEl : all[all.length - 1])).focus(); }
+        });
+        on($("#a-step-color", root), "focusout", function (e) {
+          if (e.relatedTarget && $("#a-step-color", root).contains(e.relatedTarget)) return;
+          var leave = function () { drawList(false); if (st.part && dialog.open && colorEl.isConnected) readColor(); };
+          // Leaving with a click: folding the list moves what's below it, so wait until the click has landed.
+          if (pressed) lifted = leave; else leave();
+        });
+        var pressed = false, lifted = null;
+        var lift = function () { pressed = false; if (lifted) { setTimeout(lifted, 0); lifted = null; } };
+        on($("#a-form", root), "pointerdown", function () {
+          pressed = true;
+          ["pointerup", "pointercancel"].forEach(function (t) { document.addEventListener(t, lift, { once: true }); });
+        });
+        // Keeps the focus in the field, so that leaving it doesn't read half a word first.
+        on($("#a-colors", root), "mousedown", function (e) { e.preventDefault(); });
+        on($("#a-open", root), "mousedown", function (e) { e.preventDefault(); });
+        on($("#a-open", root), "click", function () { var open = $("#a-colors", root).hidden; colorEl.focus(); drawList(open); });
+        on($("#a-colors", root), "click", function (e) {
+          var b = e.target.closest("[data-i]");
+          if (!b) return;
+          setColor(b.dataset.i === "none" ? null : list[+b.dataset.i]);
+          nEl.select();
+        });
+        on($("#a-batch", root), "change", function () { run++; addMany(st, o.files); });
+      }
+
+      // ---- How many, and where
+      var complete = Store.data.sets.filter(function (s) { return s.status === "complete"; }).sort(byName), bins = Store.data.locations.length;
+      var spots = bins + complete.length, most = Math.max(bins, Math.min(2, spots)); // "Add location" goes away once there's a row for every bin
+      function placeOptions(chosen, taken) {
+        var option = function (v, name) { return '<option value="' + esc(v) + '"' + (v === chosen ? " selected" : "") + (v !== chosen && taken[v] ? " disabled" : "") + ">" + esc(name) + "</option>"; };
+        return '<option value="">Select</option>' + Store.data.locations.slice().sort(byName).map(function (l) { return option("bin:" + l.id, l.name + (l.purpose ? " · " + l.purpose : "")); }).join("") +
+          (complete.length ? '<optgroup label="Inside a complete set">' + complete.map(function (s) { return option("set:" + s.id, s.name + " (" + s.setNumber + ")"); }).join("") + "</optgroup>" : "");
+      }
+      var splitting = function () { return st.known && st.split && total() > 1 && spots > 1; };
+      var placed = function (but) { return st.rows.reduce(function (n, r) { return n + (r === but ? 0 : r.n); }, 0); };
+      function drawPlaces() {
+        var split = splitting(), n = total();
+        $("#a-known", root).checked = st.known; $("#a-split", root).checked = st.split;
+        $("#a-split-box", root).hidden = !st.known || n < 2 || spots < 2;
+        while (split && st.rows.length < 2) st.rows.push({ to: st.rows.length ? "" : st.one, n: 1 });
+        // Fewer pieces than were given a place: the last ones give way.
+        for (var i = st.rows.length - 1, over = placed() - n; split && i >= 0 && over > 0; i--) { var less = Math.min(over, st.rows[i].n); st.rows[i].n -= less; over -= less; }
+        var taken = {};
+        st.rows.forEach(function (r) { if (r.to) taken[r.to] = true; });
+        $("#a-places", root).innerHTML = !st.known ? "" : !spots ? '<p class="muted">You have no locations yet. Add one on the <a href="#locations">Locations</a> page first.</p>'
+          : !split ? '<div class="a-place one"><label>Location<select id="a-one">' + placeOptions(st.one, {}) + "</select></label></div>"
+          : st.rows.map(function (r, i) {
+            return '<div class="a-place" data-row="' + i + '"><label>Location ' + (i + 1) + "<select>" + placeOptions(r.to, taken) + "</select></label>" +
+              '<label>Quantity<input type="number" min="0" inputmode="numeric" value="' + r.n + '"></label>' +
+              (st.rows.length > 2 ? '<button type="button" aria-label="Remove location ' + (i + 1) + '">✕</button>' : "") + "</div>";
+          }).join("");
+        $("#a-more", root).hidden = !split || st.rows.length >= most;
+        drawRest();
+      }
+      function drawRest() {
+        var n = total(), rest = n - placed(), split = splitting(), key = st.part && st.color !== undefined ? Store.groupKey(fields()) : "";
+        $all("#a-places input", root).forEach(function (x, i) { x.max = n - placed(st.rows[i]); });
+        $("#a-rest", root).textContent = !st.known ? "These will be saved as not located." : !split ? "" : rest ? num(rest) + " of " + num(n) + " left. " + (rest === 1 ? "It" : "They") + "'ll be saved as not located." : "All " + num(n) + " have a location.";
+        // Ones logged before without a location may be these same ones.
+        var nowhere = key && st.known && !o.found ? Store.loggedNowhere(key) : 0;
+        $("#a-same-box", root).hidden = !nowhere;
+        $("#a-same-box span", root).textContent = "You have " + num(nowhere) + " of these as not located. I found them, so don't count them twice.";
+      }
+      function fields() {
+        return { partNumber: st.part.partNumber, partName: st.part.name || "Part " + st.part.partNumber, imageURL: picture(),
+          colorID: st.color ? st.color.id : -1, colorName: st.color ? st.color.name : "Unknown", colorRGB: st.color ? st.color.rgb : "" };
+      }
+      nEl.value = st.n;
+      on(nEl, "input", function () { st.n = nEl.value; drawPlaces(); });
+      on($("#a-known", root), "change", function (e) { st.known = e.target.checked; drawPlaces(); });
+      on($("#a-split", root), "change", function (e) { st.split = e.target.checked; drawPlaces(); });
+      on($("#a-more", root), "click", function () {
+        st.rows.push({ to: "", n: Math.min(1, total() - placed()) });
+        drawPlaces(); $all("#a-places select", root).pop().focus();
+      });
+      on($("#a-places", root), "change", function (e) {
+        var row = e.target.closest("[data-row]");
+        if (e.target.id === "a-one") st.one = e.target.value;
+        else if (row && e.target.tagName === "SELECT") { st.rows[+row.dataset.row].to = e.target.value; drawPlaces(); $('[data-row="' + row.dataset.row + '"] select', root).focus(); }
+        else if (row) e.target.value = st.rows[+row.dataset.row].n;
+        fail("");
+      });
+      on($("#a-places", root), "input", function (e) {
+        var row = e.target.closest("[data-row]");
+        if (!row || e.target.tagName !== "INPUT") return;
+        // Never more than there are: what's too much is taken off right away.
+        var r = st.rows[+row.dataset.row], n = Math.max(0, parseInt(e.target.value, 10) || 0), room = total() - placed(r);
+        r.n = Math.min(n, room);
+        if (n > room) e.target.value = r.n;
+        drawRest();
+      });
+      on($("#a-places", root), "click", function (e) {
+        if (e.target.closest("a")) { closeDialog(); return; }
+        var b = e.target.closest("[data-row] > button");
+        if (b) { st.rows.splice(+b.parentNode.dataset.row, 1); drawPlaces(); }
+      });
+
+      // ---- Saving
+      var goOn = !!o.count;
+      on($("#a-cancel", root), "click", done);
+      on($("#a-other", root), "click", function () { goOn = !o.count; $("#a-form", root).requestSubmit(); goOn = !!o.count; });
+      on($("#a-form", root), "submit", function (e) {
+        e.preventDefault();
+        var n = total(), split = splitting(), to = function (v) { return v.indexOf("set:") === 0 ? { setID: v.slice(4) } : { locationID: v.slice(4) || null }; };
+        if (!st.part) return;
+        if (st.byHand && !st.part.name && st.part.partNumber === "?") { fail("Give it a name.", $("#a-hand-name", root)); return; }
+        if (!fixed && !readColor()) { fail("Choose a color, or “Not sure”.", colorEl); return; }
+        if (n < 1) { fail("How many are there?", nEl); return; }
+        var places = [];
+        if (st.known && !split) {
+          if (!st.one) { fail("Select the location, or untick “Location known”.", $("#a-one", root)); return; }
+          places.push(Object.assign(to(st.one), { quantity: n }));
+        } else if (split) {
+          var open = st.rows.findIndex(function (r) { return r.n && !r.to; });
+          if (open >= 0) { fail("Select location " + (open + 1) + ", or set its quantity to 0.", $('[data-row="' + open + '"] select', root)); return; }
+          st.rows.forEach(function (r) { if (r.n) places.push(Object.assign(to(r.to), { quantity: r.n })); });
+          if (n > placed()) places.push({ locationID: null, quantity: n - placed() });
+        } else places.push({ locationID: null, quantity: n });
+        var gone = places.some(function (p) { return p.locationID && !Store.location(p.locationID) || p.setID && !Store.data.sets.some(function (s) { return s.id === p.setID && s.status === "complete"; }); });
+        if (gone) { fail("One of these locations was deleted meanwhile. Select another."); st.one = ""; st.rows = []; drawPlaces(); return; }
+        var part = fields(), same = !$("#a-same-box", root).hidden && $("#a-same", root).checked;
+        var r = Store.addPieces(part, places, { source: o.source, found: !!o.found || same });
+        var said = num(n) + " × " + part.partName + (st.color ? ", " + part.colorName : "") + ": " + places.map(function (p) {
+          var set = p.setID && Store.data.sets.find(function (s) { return s.id === p.setID; });
+          return (places.length > 1 ? num(p.quantity) + " " : "") + (set ? "in " + set.name : p.locationID ? "in " + Store.location(p.locationID).name : "not located");
+        }).join(", ") + "." + (r.more < n ? " " + (r.more ? num(n - r.more) + " of them were" : n === 1 ? "It was" : "They were") + " already counted as not located, so your total " + (r.more ? "went up by " + num(r.more) : "stays the same") + "." : "");
+        if (goOn) addPart({ said: said, count: (o.count || 0) + 1, place: st.known && !split ? st.one : "" });
+        else { toast("Added " + said); done(); }
+      });
+
+      draw();
+      if (fixed) { if (!st.color || !st.color.imageURL) loadColors().then(function () { if (st.color) colorPicture(st.color); }); }
+      else if (st.part) loadPartColors();
+      else loadColors().then(function (c) {
+        all = c;
+        if (st.color === undefined && $("#find-q", root).isConnected) finder.again(); // words typed before the colors were known
+      });
+    });
+    if (fixed) $("#a-n").select(); else if (!st.part) $("#find-q").focus();
+  }
+
+  // Edit one entry. back: what to show when done, instead of just closing (the part's breakdown).
+  function editHolding(id, back) {
+    if (id.indexOf("unlocated|") === 0) {
       // Found some of the pieces that weren't located: that's logging them.
       var u = Store.entries().find(function (x) { return x.id === id; });
-      if (!u) return;
-      prefill = { partNumber: u.partNumber, partName: u.partName, colorName: u.colorName, colorID: u.colorID, colorRGB: u.colorRGB,
-        imageURL: u.imageURL, found: "Up to " + num(u.quantity) + " of these are not located yet, for " + waitingFor(id.slice(10)) +
-          ". The ones you log here stop being “not located”, so your total stays the same." };
-      id = null;
+      if (u) addPart({ line: u, back: back, found: "Up to " + num(u.quantity) + " of these are not located yet, for " + waitingFor(u.key) +
+        ". The ones you log here stop being “not located”, so your total stays the same." });
+      return;
     }
-    var h = id ? Store.data.holdings.find(function (x) { return x.id === id; }) : null;
-    var opened = h ? Object.assign({}, h) : null; // as the form shows it, to tell what was changed
-    var v = h || Object.assign({ partNumber: "", partName: "", colorName: "", colorID: -1, colorRGB: "", imageURL: "", quantity: 1,
-      isEstimate: false, locationID: "", notes: "", source: "loose" }, prefill || {}, { quantity: 1, notes: "", isEstimate: false }, batch ? { locationID: batch.locationID } : {});
-    var inSet = h ? Store.placeOf(h).set : null;
+    var h = Store.data.holdings.find(function (x) { return x.id === id; });
+    if (!h) return;
+    var opened = Object.assign({}, h), v = h; // opened: as the form shows it, to tell what was changed
+    var inSet = Store.placeOf(h).set;
     var done = function () { if (back) back(); else closeDialog(); };
     var colors = [];
     var imageURL = v.imageURL;
@@ -646,24 +1020,17 @@
     var timer = null;
 
     openDialog(
-      '<h2>' + (h ? esc(h.partName) + ' <span class="muted" style="font-weight:500">· ' + esc(placeLabel(h)) + "</span>"
-        : prefill ? (prefill.found ? "Found: " : "Add more ") + esc(v.partName) : batch ? "Add another part" : "Add part") + "</h2>" +
-      (batch ? '<p class="added" id="f-added" role="status">✓ ' + esc(batch.said) + (batch.count > 1 ? " " + num(batch.count) + " entries added so far." : "") + "</p>" : "") +
-      (!h && prefill && prefill.found ? '<p style="margin:0">' + esc(prefill.found) + "</p>" : "") +
-      (h || prefill ? "" :
-        '<div class="find"><label>Find a part<input id="find-q" type="search" autocomplete="off" spellcheck="false" placeholder="like plate 2 x 4, 3001, or 300121"></label>' +
-        '<p class="muted small" id="find-status" role="status"></p><ul id="find-results"></ul></div>') +
+      '<h2>' + esc(h.partName) + ' <span class="muted" style="font-weight:500">· ' + esc(placeLabel(h)) + "</span></h2>" +
       '<img id="f-img" alt="" style="max-height:140px;max-width:100%;object-fit:contain;background:#fff;border-radius:8px;justify-self:start"' +
         (imageURL ? ' src="' + esc(imageURL) + '"' : " hidden") + ">" +
       '<form id="part-form" class="grid2">' +
       '<label>Part number<input id="f-number" value="' + esc(v.partNumber) + '" placeholder="for example 3001" autocomplete="off" spellcheck="false"></label>' +
       '<label><span>Color <span id="f-swatch"></span></span><input id="f-color" autocomplete="off" value="' +
         esc(v.colorName === "Unknown" ? "" : v.colorName) + '" placeholder="Pick below, or type to narrow"></label>' +
-      '<details id="color-box" style="grid-column:1/-1"' + (h || prefill ? "" : " open") + "><summary>Colors</summary>" +
+      '<details id="color-box" style="grid-column:1/-1"><summary>Colors</summary>' +
       '<p class="muted small" id="f-color-hint" style="margin:6px 0"></p>' +
       '<div class="color-grid" id="color-grid" role="group" aria-label="Colors"></div></details>' +
-      '<p class="muted small" id="f-status" role="status" style="grid-column:1/-1;margin:0">' +
-        (h || prefill ? "" : "Search above, or type the part or element number here, and the name and picture fill in.") + "</p>" +
+      '<p class="muted small" id="f-status" role="status" style="grid-column:1/-1;margin:0"></p>' +
       '<label style="grid-column:1/-1">Name<input id="f-name" value="' + esc(v.partName) + '" placeholder="for example Brick 2 x 4"></label>' +
       '<label>Quantity<input id="f-qty" type="number" min="0" max="100000" inputmode="numeric" value="' + esc(v.quantity) + '"></label>' +
       (inSet
@@ -671,17 +1038,13 @@
           "</strong>. To put these pieces in a bin, take the set apart on <a href=\"#set-" + esc(inSet.id) + "\">its page</a>.</p>"
         : '<label>Stored in<select id="f-loc">' + locationOptions(v.locationID) + "</select></label>") +
       '<div id="f-for-box" style="grid-column:1/-1" hidden></div>' +
-      '<label class="check" style="grid-column:1/-1"><input id="f-est" type="checkbox"' + (v.isEstimate ? " checked" : "") + "> Rough estimate (“about 400”)</label>" +
+      (h.isEstimate ? '<p class="muted small" style="grid-column:1/-1;margin:0">This count was a rough estimate. Saving makes it exact.</p>' : "") +
       '<label style="grid-column:1/-1">Notes<textarea id="f-notes">' + esc(v.notes) + "</textarea></label>" +
       (inSet ? '<p class="muted small" style="grid-column:1/-1;margin:0">From set ' + esc(h.source) + "</p>" : "") +
       '<p class="error" id="f-error" style="grid-column:1/-1;margin:0" hidden></p>' +
       '<div class="actions" style="grid-column:1/-1">' +
-      (h ? '<button type="button" class="danger" id="f-delete" style="margin-right:auto">Delete</button>' : "") +
-      '<button type="button" id="f-cancel">' + (batch ? "Done" : "Cancel") + "</button>" +
-      // Enter presses the main button: while adding many, that's the one that goes on.
-      (h || prefill ? '<button class="primary" type="submit">Save</button>'
-        : batch ? '<button type="button" id="f-other">Save and finish</button><button class="primary" type="submit">Save and add another</button>'
-        : '<button type="button" id="f-other">Save and add another</button><button class="primary" type="submit">Save</button>') + "</div></form>",
+      '<button type="button" class="danger" id="f-delete" style="margin-right:auto">Delete</button>' +
+      '<button type="button" id="f-cancel">Cancel</button><button class="primary" type="submit">Save</button></div></form>',
       function (root) {
         var numberEl = $("#f-number", root), nameEl = $("#f-name", root), colorEl = $("#f-color", root);
         var statusEl = $("#f-status", root), imgEl = $("#f-img", root);
@@ -859,21 +1222,6 @@
           drawFor();
           colorImage();
         });
-        if ($("#find-q", root)) bindPartSearch(root, function (p) {
-          clearTimeout(timer);
-          if (p.color) { nameEl.value = ""; useElement(p, p.element); $("#f-qty", root).select(); return; }
-          numberEl.value = p.partNumber;
-          lastLooked = p.partNumber.toLowerCase();
-          nameEl.value = autoName = p.name;
-          showImage(p.imageURL);
-          status("✓ " + p.name + ". Now pick its color and how many.");
-          partColors = null; lastColorKey = null; setColorOptions();
-          fetchPartColors(p.partNumber);
-          drawFor();
-          colorImage();
-          $("#color-box summary", root).focus();
-        });
-
         loadColors().then(function (list) {
           colors = list.sort(byName);
           setColorOptions();
@@ -886,8 +1234,6 @@
         if (v.partNumber) fetchPartColors(v.partNumber);
 
         on($("#f-cancel", root), "click", done);
-        var goOn = !!batch;
-        on($("#f-other", root), "click", function () { goOn = !batch; $("#part-form", root).requestSubmit(); goOn = !!batch; });
         on($("a[href^='#set-']", root), "click", closeDialog);
         on($("#f-delete", root), "click", function (e) {
           if (e.target.dataset.armed) {
@@ -912,18 +1258,17 @@
             colorName: color || "Unknown",
             imageURL: imageURL,
             quantity: Math.min(qty, 100000),
-            isEstimate: $("#f-est", root).checked,
+            isEstimate: false,
             locationID: inSet ? h.locationID : $("#f-loc", root).value || null,
             notes: $("#f-notes", root).value
           };
           if (!inSet) fields.source = $("#f-for", root) ? $("#f-for", root).value : "loose";
           // Only Rebrickable's colors are allowed (or blank for Unknown), so every color has an id and a swatch.
           var match = findColor(colors, color);
-          var known = h || prefill;  // a color that already came from Rebrickable stays valid
-          var keepKnown = known && known.colorID >= 0 && color === known.colorName;
+          var keepKnown = h.colorID >= 0 && color === h.colorName; // a color that already came from Rebrickable stays valid
           if (!color) { fields.colorName = "Unknown"; fields.colorID = -1; fields.colorRGB = ""; }
           else if (match) { fields.colorName = match.name; fields.colorID = match.id; fields.colorRGB = match.rgb; }
-          else if (keepKnown) { fields.colorID = known.colorID; fields.colorRGB = known.colorRGB; }
+          else if (keepKnown) { fields.colorID = h.colorID; fields.colorRGB = h.colorRGB; }
           else {
             showErr(colors.length
               ? "“" + color + "” isn't one of Rebrickable's colors. Pick one from the list, or leave it blank if you don't know it."
@@ -931,38 +1276,16 @@
             colorEl.focus();
             return;
           }
-          if (h) {
-            // Only what was changed here, so a change someone else made meanwhile stays.
-            var current = Store.data.holdings.find(function (x) { return x.id === h.id; });
-            Object.keys(fields).forEach(function (k) { if (fields[k] === opened[k]) delete fields[k]; });
-            if ("quantity" in fields && current) {
-              fields.quantity = Math.max(0, current.quantity + fields.quantity - opened.quantity);
-            }
-            var gapsBefore = Store.gaps();
-            // A smaller count, of the same part: were they put somewhere else, or are they gone?
-            var fewer = !inSet && current && fields.quantity < current.quantity && !("partNumber" in fields) && !("colorID" in fields) && !("source" in fields);
-            if (!Store.updateHolding(h.id, fields)) toast("This entry was deleted meanwhile, so there was nothing to save.");
-          } else {
-            var before = 0;
-            var waiting = Store.linesFor(Store.groupKey(Object.assign({}, fields))).reduce(function (s, l) { return s + l.missing; }, 0);
-            var result = Store.addLoose(fields);
-            before = result.holding.quantity - fields.quantity;
-            var where = Store.location(fields.locationID);
-            var still = Store.linesFor(Store.groupKey(result.holding)).reduce(function (s, l) { return s + l.missing; }, 0);
-            var filled = waiting - still;
-            var said = "";
-            if (filled) said = ((filled === fields.quantity ? num(filled) + (filled === 1 ? " piece" : " pieces") + " found" : num(filled) + " of them filled a gap in your sets") +
-              (still ? ". " + num(still) + " still not located." : ". All of these are located now."));
-            else said = (result.merged
-              ? "Added " + num(fields.quantity) + " to the " + num(before) + " already in " + (where ? where.name : "no bin") + "."
-              : "Part added.");
-            if (goOn) {
-              editHolding(null, null, null, { locationID: fields.locationID, count: (batch ? batch.count : 0) + 1,
-                said: num(fields.quantity) + " × " + fields.partName + ", " + fields.colorName + (where ? ", in " + where.name : "") + ". " + (said === "Part added." ? "" : said) });
-              return;
-            }
-            toast(said);
+          // Only what was changed here, so a change someone else made meanwhile stays.
+          var current = Store.data.holdings.find(function (x) { return x.id === h.id; });
+          Object.keys(fields).forEach(function (k) { if (fields[k] === opened[k]) delete fields[k]; });
+          if ("quantity" in fields && current) {
+            fields.quantity = Math.max(0, current.quantity + fields.quantity - opened.quantity);
           }
+          var gapsBefore = Store.gaps();
+          // A smaller count, of the same part: were they put somewhere else, or are they gone?
+          var fewer = !inSet && current && fields.quantity < current.quantity && !("partNumber" in fields) && !("colorID" in fields) && !("source" in fields);
+          if (!Store.updateHolding(h.id, fields)) toast("This entry was deleted meanwhile, so there was nothing to save.");
           done();
           if (fewer) askAboutMissing(gapsBefore, placeLabel(h));
         });
@@ -971,27 +1294,12 @@
   }
 
   // ---------- Adding many pieces at once ----------
-  // A file, or a list copied from Claude after it looked at a photo. Every row is checked with Rebrickable and shown
+  // From a file, which Claude can make from a photo (docs/photo-instructions.md). Every row is checked with Rebrickable and shown
   // before anything is added, and a whole upload can be undone.
   var MOST_ROWS = 1000;
   var unfinished = null; // the list being checked, in case its dialog gets closed by accident
-  var PHOTO_PROMPT = [
-    "This photo shows LEGO pieces laid out so that none of them overlap. Please list them so I can upload the list to my catalog.",
-    "",
-    "Answer with one CSV code block, with exactly these columns:",
-    "Part,Color,Quantity,Name,Unsure",
-    "",
-    "- Part: the part number Rebrickable uses, like 3001 for a 2 x 4 brick.",
-    "- Color: the color name Rebrickable uses, such as White, Black, Red, Blue, Yellow, Green, Tan, Dark Tan, Orange, Lime, Bright Green, Dark Green, Sand Green, Olive Green, Dark Red, Dark Blue, Medium Blue, Bright Light Blue, Sand Blue, Medium Azure, Dark Azure, Reddish Brown, Brown, Dark Brown, Medium Nougat, Light Bluish Gray, Dark Bluish Gray, Light Gray, Dark Gray, Dark Purple, Magenta, Bright Pink, Trans-Clear, Trans-Red or Trans-Light Blue. Light Gray, Dark Gray and Brown are the older, yellower shades.",
-    "- Quantity: how many of that part in that color are in the photo.",
-    "- Name: what you see, with its size in studs, like Plate 2 x 4. Count the studs in the photo for this. Don't copy it from memory of the part number.",
-    "- Unsure: leave it empty when you're sure. Otherwise say in a few words what I should check, like \"could be 3 studs long\" or \"dark gray or black\". Don't use commas in it.",
-    "",
-    "Use one row for each part and color. Work through the photo in rows from the top left, and count each kind twice. Include a piece even if you can't tell its number: leave Part empty and describe it in Name. Don't guess at pieces you can't see. After the code block, tell me the total number of pieces you counted."
-  ].join("\n");
-
   function day(iso) { var d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
-  function binName(id) { var l = Store.location(id); return l ? l.name : "no bin"; }
+  function binName(id) { var l = Store.location(id); return l ? l.name : "not located"; }
   function markOf(text) { // the same for the same list
     var h = 2166136261;
     text = text.replace(/\s+/g, "");
@@ -999,50 +1307,43 @@
     return text.length + "-" + (h >>> 0).toString(36);
   }
 
-  function addMany(typed) {
+  // The Add part form with Batch ticked. draft: what was entered for a single part, for when it's unticked again.
+  // files: the file chosen before.
+  function addMany(draft, files) {
     var key = Store.getSetting("apiKey", ""), run = 0, past = Store.uploads();
-    openDialog("<h2>Add many pieces</h2>" +
+    openDialog('<div class="add-head"><h2>Add a batch</h2><label class="check"><input type="checkbox" id="a-batch" checked> Batch</label></div>' +
       (unfinished ? '<div class="status-box" style="margin:0"><p>You were checking “' + esc(unfinished.name) + '” and didn\'t add it yet.</p><button type="button" id="up-resume">Continue with it</button></div>' : "") +
-      '<form id="up-form" style="display:grid;gap:14px"><label>A file (CSV) with the columns Part, Color and Quantity<input id="up-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain"></label>' +
-      '<label>Or paste a list here<textarea id="up-text" spellcheck="false" placeholder="Part,Color,Quantity&#10;3001,Red,4">' + esc(typed || "") + "</textarea></label>" +
-      '<details id="up-photo"><summary>From a photo, with Claude</summary><ol class="steps"><li>Spread out 20 to 40 pieces on plain paper, studs up and not touching, in daylight. One color at a time works best.</li>' +
-      "<li>Take the photo from straight above.</li><li>Give Claude the photo together with these instructions. <button type=\"button\" id=\"up-copy\">Copy instructions</button></li>" +
-      "<li>Copy Claude's answer and paste it above. You check every row before it's added.</li></ol></details>" +
+      '<form id="up-form" style="display:grid;gap:14px"><label>Upload CSV<input id="up-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain"></label>' +
+      '<p class="muted small" style="margin:0">With the columns Part, Color and Quantity. You check every row before anything is added.</p>' +
       (past.length ? '<details id="up-past"><summary>Earlier uploads</summary><ul class="plain-list">' + past.map(function (u) {
-        return "<li><span>" + esc(u.name) + '<br><span class="muted small">' + countOf(u.pieces, "piece") + " in " + esc(binName(u.locationID)) + ", " + esc(day(u.addedAt)) + '</span></span><button type="button" data-undo="' + esc(u.id) + '">Undo…</button></li>';
+        return "<li><span>" + esc(u.name) + '<br><span class="muted small">' + countOf(u.pieces, "piece") + ", " + esc(binName(u.locationID)) + ", " + esc(day(u.addedAt)) + '</span></span><button type="button" data-undo="' + esc(u.id) + '">Undo…</button></li>';
       }).join("") + "</ul></details>" : "") +
       '<p id="up-status" role="status" style="margin:0" hidden></p>' +
       '<div class="actions"><button type="button" id="up-cancel">Cancel</button><button class="primary" type="submit" id="up-next">Next</button></div></form>', function (root) {
+      var fileEl = $("#up-file", root);
       var say = function (text, isError) { var s = $("#up-status", root); s.hidden = !text; s.textContent = text; s.className = isError ? "error" : "muted"; };
+      if (files && files.length) fileEl.files = files;
+      on($("#a-batch", root), "change", function () { run++; addPart({ draft: draft, files: fileEl.files }); });
       on($("#up-cancel", root), "click", closeDialog);
       on($("#up-resume", root), "click", function () { reviewUpload(unfinished); });
-      on($("#up-copy", root), "click", function (e) {
-        var b = e.target, done = function () { b.textContent = "✓ Copied"; };
-        var byHand = function () { // when the browser doesn't allow it: show the text, ready to copy
-          b.insertAdjacentHTML("afterend", '<textarea id="up-prompt" readonly></textarea>');
-          var t = $("#up-prompt", root); t.value = PHOTO_PROMPT; t.select(); b.hidden = true;
-        };
-        if (navigator.clipboard) navigator.clipboard.writeText(PHOTO_PROMPT).then(done, byHand); else byHand();
-      });
-      $all("[data-undo]", root).forEach(function (b) { on(b, "click", function () { var text = $("#up-text", root).value; undoUpload(b.dataset.undo, function () { addMany(text); }); }); });
+      $all("[data-undo]", root).forEach(function (b) { on(b, "click", function () { var had = fileEl.files; undoUpload(b.dataset.undo, function () { addMany(draft, had); }); }); });
       dialog.addEventListener("close", function () { run++; }, { once: true });
       on($("#up-form", root), "submit", async function (e) {
         e.preventDefault();
-        var mine = ++run, file = $("#up-file", root).files[0], text = $("#up-text", root).value;
+        var mine = ++run, file = fileEl.files[0];
         $("#up-next", root).disabled = true;
         try {
-          if (!file && !text.trim()) throw new Error("Choose a file, or paste a list.");
-          if (file && text.trim()) throw new Error("There's both a file and a pasted list. Empty the box, or take the file away, so it's clear which one to use.");
-          if (file) text = await file.text();
-          say("Reading the list…");
+          if (!file) throw new Error("Choose a file first.");
+          var text = await file.text();
+          say("Reading the file…");
           var colors = await loadColors();
           if (!colors.length) throw new Error("Add your Rebrickable API key in Settings first. It's needed to check the parts and colors.");
           var found = Rebrickable.parsePieces(text, colors);
-          if (!found.rows.length) throw new Error("There are no pieces in this list.");
-          if (found.rows.length > MOST_ROWS) throw new Error("This list has " + num(found.rows.length) + " rows. Split it into lists of " + num(MOST_ROWS) + " or fewer, so they can be checked.");
+          if (!found.rows.length) throw new Error("There are no pieces in this file.");
+          if (found.rows.length > MOST_ROWS) throw new Error("This file has " + num(found.rows.length) + " rows. Split it into files of " + num(MOST_ROWS) + " or fewer, so they can be checked.");
           await lookUpRows(found.rows, key, function (t) { if (mine === run) say(t); }, function () { return mine !== run; });
           if (mine !== run) return;
-          reviewUpload(unfinished = { name: file ? file.name : "Pasted list", mark: markOf(text), rows: joinRows(found.rows), skipped: found.skipped, locationID: "", colorsOf: {} });
+          reviewUpload(unfinished = { name: file.name, mark: markOf(text), rows: joinRows(found.rows), skipped: found.skipped, locationID: "", colorsOf: {}, draft: draft, files: fileEl.files });
         } catch (err) {
           if (mine !== run) return;
           say(err.message, true);
@@ -1149,7 +1450,7 @@
       on($("#up-only", root), "change", function (e) { onlyChecks = e.target.checked; rows.forEach(function (r, i) { drawRow(i); }); });
       on($("#up-loc", root), "change", function (e) { up.locationID = e.target.value; });
       on($("#up-drop", root), "click", function () { unfinished = null; closeDialog(); });
-      on($("#up-back", root), "click", function () { open = false; addMany(); });
+      on($("#up-back", root), "click", function () { open = false; addMany(up.draft, up.files); });
       on($("#up-ok", root), "click", function () {
         var ok = good(), left = rows.length - ok.length;
         if (!ok.length) return;
@@ -1223,11 +1524,11 @@
   function uploadDone(result, left) {
     var u = result.upload, all = result.filled === u.pieces;
     openDialog("<h2>Added " + countOf(u.pieces, "piece") + "</h2>" +
-      '<p style="margin:0" id="up-done">They\'re in ' + (u.locationID ? "<strong>" + esc(binName(u.locationID)) + "</strong>" : "no bin yet") + "." +
+      '<p style="margin:0" id="up-done">They\'re ' + (u.locationID ? "in <strong>" + esc(binName(u.locationID)) + "</strong>" : "saved as not located") + "." +
       (result.filled ? " " + (all ? "All" : num(result.filled)) + " of them " + (result.filled === 1 ? "was a piece" : "were pieces") + " your sets were still missing, so " + (all ? "your total stays the same." : "your total went up by " + num(u.pieces - result.filled) + ".") : "") + "</p>" +
       (left ? '<p style="margin:0">' + countOf(left, "row") + " that needed fixing " + (left === 1 ? "was" : "were") + " left out.</p>" : "") +
-      '<p class="muted small" style="margin:0">You can undo this later too, under “Add many…”.</p>' +
-      '<div class="actions"><button type="button" id="up-undo" style="margin-right:auto">Undo</button><button type="button" id="up-more">Add another list</button><button class="primary" id="up-close">Done</button></div>', function (root) {
+      '<p class="muted small" style="margin:0">You can undo this later too, under “Add part” with Batch ticked.</p>' +
+      '<div class="actions"><button type="button" id="up-undo" style="margin-right:auto">Undo</button><button type="button" id="up-more">Add another file</button><button class="primary" id="up-close">Done</button></div>', function (root) {
       on($("#up-undo", root), "click", function () { closeDialog(); sayUndone(Store.undoUpload(u.id)); });
       on($("#up-more", root), "click", function () { addMany(); });
       on($("#up-close", root), "click", closeDialog);
@@ -1239,7 +1540,7 @@
   function undoUpload(id, back) {
     var u = Store.data.uploads.find(function (x) { return x.id === id; });
     if (!u) { closeDialog(); sayUndone(null); return; }
-    openDialog("<h2>Undo this upload?</h2><p style=\"margin:0\">This takes the " + countOf(u.pieces, "piece") + " of “" + esc(u.name) + "” (" + esc(day(u.addedAt)) + ", in " + esc(binName(u.locationID)) + ") out of the collection again. Everything else stays.</p>" +
+    openDialog("<h2>Undo this upload?</h2><p style=\"margin:0\">This takes the " + countOf(u.pieces, "piece") + " of “" + esc(u.name) + "” (" + esc(day(u.addedAt)) + ", " + esc(binName(u.locationID)) + ") out of the collection again. Everything else stays.</p>" +
       '<div class="actions"><button id="uu-back">Back</button><button class="primary" id="uu-ok">Undo upload</button></div>', function (root) {
       on($("#uu-back", root), "click", back);
       on($("#uu-ok", root), "click", function () { closeDialog(); sayUndone(Store.undoUpload(id)); });
@@ -1637,9 +1938,8 @@
         on($("#ln-lost", root), "click", function () { askLost(l, again); });
         on($("#ln-close", root), "click", closeDialog);
         on($("#ln-found", root), "click", function () {
-          editHolding(null, Object.assign({ source: Store.tagOf(l.set), found: num(l.missing) + (l.missing === 1 ? " is" : " are") +
-            " not located yet. The ones you log here stop being “not located”, so your total stays the same." }, {
-            partNumber: l.partNumber, partName: l.partName, colorID: l.colorID, colorName: l.colorName, colorRGB: l.colorRGB, imageURL: l.imageURL }), again);
+          addPart({ line: l, source: Store.tagOf(l.set), back: again, found: num(l.missing) + " of " + l.set.name + (l.missing === 1 ? " is" : " are") +
+            " not located yet. The ones you log here stop being “not located”, so your total stays the same. They're kept for this set." });
         });
         $all("[data-same]", root).forEach(function (b) {
           on(b, "click", function () { Store.acceptPart(setID, key, possible[+b.dataset.same].key, true); again(); });
@@ -2478,7 +2778,7 @@
         Store.setWant(id, key, n);
       });
       on($("#w-got", root), "click", function () {
-        editHolding(null, { partNumber: l.partNumber, partName: l.partName, colorID: l.colorID, colorName: l.colorName, colorRGB: l.colorRGB, imageURL: l.imageURL }, again);
+        addPart({ line: l, back: again });
       });
       (r.buy ? $("#w-got", root) : $("#w-close", root)).focus();
     });
@@ -2532,7 +2832,7 @@
       on(b, "click", function () {
         var l = Store.location(b.dataset.delete);
         openDialog("<h2>Delete " + esc(l.name) + "?</h2><p>Its " + num(pieces[l.id] || 0) +
-          " pieces stay in the parts list, with no bin." + (sets[l.id] ? " Complete sets kept there stay complete." : "") + "</p>" +
+          " pieces stay in the parts list, as not located." + (sets[l.id] ? " Complete sets kept there stay complete." : "") + "</p>" +
           '<div class="actions"><button id="x-cancel">Cancel</button><button class="primary" id="x-ok">Delete location</button></div>',
           function (root) {
             on($("#x-cancel", root), "click", closeDialog);

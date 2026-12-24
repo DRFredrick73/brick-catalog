@@ -259,6 +259,43 @@ var Store = (function () {
     return same;
   }
 
+  // How many of a part and color were logged without a location, and taking some of those out because they were found.
+  function nowhereOf(key) {
+    return data.holdings.filter(function (h) { return !h.locationID && h.source === "loose" && groupKey(h) === key; });
+  }
+  function loggedNowhere(key) { return nowhereOf(key).reduce(function (n, h) { return n + h.quantity; }, 0); }
+  function takeNowhere(key, count) {
+    nowhereOf(key).forEach(function (h) {
+      var n = Math.min(count, h.quantity);
+      h.quantity -= n; count -= n;
+      if (n && !h.quantity) data.holdings = data.holdings.filter(function (x) { return x !== h; });
+    });
+  }
+  // Adds pieces of one part. places: [{ quantity, locationID } or { quantity, setID }], a complete set they go
+  // inside of; without either, they're not located. options: { source: the tag of a set in pieces they're reserved
+  // for, found: they're ones that were logged as not located before, so those are taken out }.
+  // Returns { added, more }: more is how much the total went up, less than added when some counted already.
+  function addPieces(part, places, options) {
+    options = options || {};
+    var total = function () { counted = null; return entries().reduce(function (n, h) { return n + h.quantity; }, 0); };
+    var was = total(), added = 0, known = 0;
+    places.forEach(function (p) { if (p.locationID || p.setID) known += p.quantity; });
+    if (options.found) takeNowhere(groupKey(part), known);
+    places.forEach(function (p) {
+      if (!(p.quantity > 0)) return;
+      added += p.quantity;
+      var set = p.setID ? setByID(p.setID) : null;
+      if (set && set.status === "complete") { addToComplete(set, [Object.assign(partFields(part), { quantity: p.quantity })]); return; }
+      var probe = normalize({ holdings: [Object.assign(partFields(part), { quantity: p.quantity, source: options.source || "loose",
+        locationID: location(p.locationID) ? p.locationID : null, addedAt: now() })] }).holdings[0];
+      freeIfNowhere(probe);
+      put(probe);
+    });
+    var more = total() - was;
+    save();
+    return { added: added, more: more };
+  }
+
   // Adds many parts to one bin at once. fields: { name, mark } (mark tells whether the same list was added before).
   // Returns { upload, filled }; filled is how many were pieces that sets in pieces were missing.
   var UPLOADS_KEPT = 30;
@@ -305,14 +342,14 @@ var Store = (function () {
     return h.colorID >= 0 ? n + "|" + h.colorID : n + "|name:" + h.colorName.trim().toLowerCase();
   }
 
-  // Where an entry's pieces are: inside a complete set, in a location, in no bin yet, or not located.
+  // Where an entry's pieces are: inside a complete set, in a location, or not located.
   function placeOf(h) {
     if (h.unlocated) return { set: null, locationID: null, unlocated: true };
     if (h.source !== "loose") {
       var set = data.sets.find(function (s) { return tagOf(s) === h.source; });
       if (set && set.status === "complete") return { set: set, locationID: set.locationID };
     }
-    return { set: null, locationID: h.locationID };
+    return { set: null, locationID: h.locationID, unlocated: !h.locationID };
   }
 
   // ---- Sets in pieces: matching what's logged with what they need ----
@@ -333,10 +370,11 @@ var Store = (function () {
   // A line is one part of one set: the part's fields, { set, need, key, want, lost, found, missing,
   //   from: [{ holding, quantity }] }. want: for every copy. missing: not located yet.
   // entries: everything owned, as holdings, with one extra { unlocated: true } entry for each part
-  //   and color that sets are still missing.
+  //   and color that sets are still missing. Holdings without a location are "not located" too (placeOf):
+  //   the owner logged them, but doesn't know where they are, so no set counts them as found.
   function tally() { return counted || (counted = compute()); }
   function compute() {
-    var byTag = {}, needs = {}, own = {}, entries = [], stored = [], left = {};
+    var byTag = {}, needs = {}, own = {}, entries = [], stored = [], left = {}, nowhere = {};
     data.sets.forEach(function (s) { if (!byTag[tagOf(s)]) byTag[tagOf(s)] = s; needs[s.id] = []; });
     data.needs.forEach(function (n) { if (needs[n.setID]) needs[n.setID].push(n); });
     data.holdings.forEach(function (h) {
@@ -345,11 +383,12 @@ var Store = (function () {
       if (s) (own[s.id] || (own[s.id] = [])).push(h);
       if (s && !h.locationID) return; // from before Needs: known to be the set's, but not where
       entries.push(h);
+      if (!h.locationID) { var k = groupKey(h); nowhere[k] = (nowhere[k] || 0) + h.quantity; return; }
       stored.push(h);
       left[h.id] = h.quantity;
     });
-    // Reserved pieces last, so other sets take loose ones first; bins before pieces with no bin.
-    var order = function (h) { return (h.source === "loose" ? 0 : 2) + (h.locationID ? 0 : 1); };
+    // Reserved pieces last, so other sets take loose ones first.
+    var order = function (h) { return h.source === "loose" ? 0 : 1; };
     stored.sort(function (a, b) {
       return order(a) - order(b) || (a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : a.id < b.id ? -1 : 1);
     });
@@ -394,12 +433,17 @@ var Store = (function () {
       if (!l.missing) return;
       var g = gaps[l.key];
       if (!g) {
-        g = gaps[l.key] = Object.assign(partFields(l), { id: "unlocated|" + l.key, unlocated: true, quantity: 0,
+        g = gaps[l.key] = Object.assign(partFields(l), { key: l.key, id: "unlocated|" + l.key, unlocated: true, quantity: 0,
           source: "", locationID: null, isEstimate: false, notes: "", addedAt: "" });
         entries.push(g);
       }
       g.quantity += l.missing;
       if (l.set.addedAt > g.addedAt) g.addedAt = l.set.addedAt;
+    });
+    // Pieces logged without a location may be the very ones a set is missing, so they're not counted on top.
+    entries = entries.filter(function (g) {
+      if (g.unlocated) g.quantity -= Math.min(g.quantity, nowhere[g.key] || 0);
+      return !g.unlocated || g.quantity;
     });
     return { lines: lines, entries: entries, left: left };
   }
@@ -448,13 +492,13 @@ var Store = (function () {
     save();
     return true;
   }
-  // Reserved for a set in pieces but without a location would mean "not located". These are in hand.
+  // Pieces without a location aren't reserved for a set in pieces: which set gets them shows when they're found.
   function freeIfNowhere(h) {
     if (h.locationID || h.source === "loose") return;
     var set = data.sets.find(function (s) { return tagOf(s) === h.source; });
     if (set && set.status === "parted") h.source = "loose";
   }
-  // Moves some pieces of an entry. to: { locationID } (null for no bin yet), or { setID }, a complete set
+  // Moves some pieces of an entry. to: { locationID } (null for not located), or { setID }, a complete set
   // they go inside of. Returns how many moved.
   function movePieces(id, count, to) {
     var h = data.holdings.find(function (x) { return x.id === id; });
@@ -677,6 +721,7 @@ var Store = (function () {
         f.holding.quantity -= n; left -= n;
         if (n && !f.holding.quantity) data.holdings = data.holdings.filter(function (h) { return h !== f.holding; });
       });
+      if (withMissing) takeNowhere(l.key, goes - take);
       inside.push(Object.assign({ quantity: withMissing ? goes : take }, partFields(l)));
       l.need.lost = Math.min(l.need.lost, l.need.quantity * rest);
     });
@@ -703,6 +748,7 @@ var Store = (function () {
     if (!set || !locationID) return 0;
     ensureNeeds(set);
     var lines = setLines(id).map(function (l) { return Object.assign(partFields(l), { quantity: l.missing }); });
+    lines.forEach(function (l) { takeNowhere(groupKey(l), l.quantity); });
     putReserved(set, lines, locationID);
     save();
     return lines.reduce(function (n, l) { return n + l.quantity; }, 0);
@@ -791,7 +837,7 @@ var Store = (function () {
       var colors = pool[n] || (pool[n] = {});
       var c = colors[k] || (colors[k] = { left: 0, located: 0, colorName: h.colorName, colorRGB: h.colorRGB, from: [] });
       c.left += h.quantity;
-      if (!h.unlocated) c.located += h.quantity;
+      if (!placeOf(h).unlocated) c.located += h.quantity;
       c.from.push(h);
     });
     var out = { need: 0, have: 0, unlocated: 0, estimate: false, rows: [] };
@@ -971,7 +1017,7 @@ var Store = (function () {
         var p = placeOf(h), l = location(p.locationID);
         return Object.assign(partFields(h), { key: groupKey(h), coll: coll || "", quantity: h.quantity, estimate: h.isEstimate,
           kind: p.unlocated ? "unlocated" : p.set ? "set" : "bin",
-          place: p.unlocated ? "Not located" : p.set ? "In set " + p.set.setNumber : l ? l.name : "No bin yet" });
+          place: p.unlocated ? "Not located" : p.set ? "In set " + p.set.setNumber : l ? l.name : "Not located" });
       });
     } finally { data = kept; counted = keptCount; }
   }
@@ -1114,7 +1160,7 @@ var Store = (function () {
     get data() { return data; },
     load: load, onChange: function (f) { listeners.push(f); },
     addHolding: addHolding, updateHolding: updateHolding, movePieces: movePieces, deleteHolding: deleteHolding,
-    addLoose: addLoose, addUpload: addUpload, uploads: uploads, undoUpload: undoUpload, groupKey: groupKey, placeOf: placeOf, tagOf: tagOf,
+    addLoose: addLoose, addUpload: addUpload, uploads: uploads, undoUpload: undoUpload, addPieces: addPieces, loggedNowhere: loggedNowhere, groupKey: groupKey, placeOf: placeOf, tagOf: tagOf,
     entries: entries, piecedSets: piecedSets, setLines: setLines, setSummary: setSummary, linesFor: linesFor, possibleFor: possibleFor,
     gaps: gaps, markGone: markGone, setLost: setLost, acceptPart: acceptPart, moveSet: moveSet, putRest: putRest, changeCopies: changeCopies,
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
