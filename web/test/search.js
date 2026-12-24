@@ -18,7 +18,14 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
 (async () => {
   const browser = await chromium.launch();
   const errors = [], searches = [];
-  let slowColors = 0;
+  // Names as Rebrickable writes them, and enough prints to push the plain 2 x 2 off the first page
+  const CATALOG = [['32000', 'Technic Brick 1 x 2 [2 Pin Holes]'], ['3299', 'Brick Sloped 33° 2 x 4 Double'], ['11120', 'Brick Magnet 2 x 8'], ['11169', 'Duplo Brick 2 x 2 x 1 1/2 with Curve'],
+    ['11170', 'Duplo Brick 2 x 2 x 1 1/2 with Curved Top'], ['3437', 'Duplo Brick 2 x 2'], ['3003', 'Brick 2 x 2'], ['2357', 'Brick 2 x 2 Corner'], ['3941', 'Brick Round 2 x 2 with Axle Hole'],
+    ['3039', 'Brick Sloped 45° 2 x 2'], ['30145', 'Brick 2 x 2 x 3'], ['3001', 'Brick 2 x 4'], ['3001old', 'Brick 2 x 4 without Cross Supports'], ['3011', 'Duplo Brick 2 x 4'], ['3022', 'Plate 2 x 2'],
+    ['3020', 'Plate 2 x 4'], ['3795', 'Plate 2 x 6'], ['10201', 'Bracket 1 x 2 - 1 x 4'], ['60479', 'Plate 1 x 12'], ['41769', 'Wedge Plate 4 x 2 Right'], ['4032', 'Plate Round 2 x 2'],
+    ['3069a', 'Tile 1 x 2 without Groove'], ['3069b', 'Tile 1 x 2 with Groove'], ['2412b', 'Tile Special 1 x 2 Grille with Bottom Groove'], ['63864', 'Tile 1 x 3 with Groove'], ['87079', 'Tile 2 x 4 with Groove'],
+    ['3004', 'Brick 1 x 2'], ['3010', 'Brick 1 x 4']].concat(Array.from({ length: 1300 }, (_, i) => ['3001pr' + String(i).padStart(4, '0'), 'Brick 2 x 4 with Number ' + i + ' Print']));
+  let slowColors = 0, catalog = false;
   async function open(file, viewport, key) {
     const ctx = await browser.newContext({ viewport });
     const page = await ctx.newPage();
@@ -37,6 +44,13 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
       if (/\/colors\//.test(u.pathname)) return json({ next: null, results: [] });
       if (u.pathname === '/api/v3/lego/parts/') {
         const cid = u.searchParams.get('color_id') || ''; searches.push(q + '|' + cid);
+        if (catalog) {
+          // As Rebrickable does it: every word anywhere in the name or number, in order of part number
+          const all = CATALOG.filter(([n, name]) => q.toLowerCase().split(' ').every(w => (n + ' ' + name).toLowerCase().includes(w))).sort((a, b) => a[0] < b[0] ? -1 : 1);
+          const p = +(u.searchParams.get('page') || 1), size = 1000, more = all.length > p * size;
+          return json({ count: all.length, next: more ? `https://rebrickable.com/api/v3/lego/parts/?page=${p + 1}&page_size=1000&search=${encodeURIComponent(q)}&color_id=${cid}` : null,
+            results: all.slice((p - 1) * size, p * size).map(([n, name]) => part(n, name)) });
+        }
         if (q === 'slow') { await new Promise(r => setTimeout(r, 1500)); return json({ count: 1, next: null, results: [part('slow1', 'Slow old answer')] }).catch(() => {}); }
         if (q === 'zzz') return json({ count: 0, next: null, results: [] });
         if (q === 'broken') return json({}, 500);
@@ -46,7 +60,7 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
             results: Array.from({ length: p === 1 ? 100 : 30 }, (_, i) => part('m' + p + '-' + i, 'Many ' + p + '-' + i)) });
         }
         if (q.includes('tree')) return json({ count: 2, next: null, results: cid ? [] : [part('3471', NAMES[3471]), part('3470', 'Other Tree')] });
-        if (q.includes('2 x 2')) return json({ count: 3, next: null, results: [part('3003pr0001', 'Brick 2 x 2 with Face Print'), part('3003', 'Brick 2 x 2'), part('3941', NAMES[3941])] });
+        if (q.includes('2 x 2')) return json({ count: 3, next: null, results: [part('3003pr0001', 'Brick 2 x 2 with Face Print'), part('3003old', 'Brick 2 x 2'), part('30145', 'Brick 2 x 2 x 3'), part('3437', 'Duplo Brick 2 x 2'), part('2357', 'Brick 2 x 2 Corner'), part('3003', 'Brick 2 x 2'), part('3941', NAMES[3941])] });
         return json({ count: 3, next: null, results: [part('3001pr0001', 'Brick 2 x 4 with Face Print'), part('3001', 'Brick 2 x 4'), part('3941', NAMES[3941])] });
       }
       return json({}, 404);
@@ -117,14 +131,14 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
     await page.fill('#find-q', 'red 2x2 brick'); await named(page, 'Brick 2 x 2');
     check(searches.join() === 'brick 2 x 2|4', 'red 2x2 brick is searched as brick 2 x 2, only in red: ' + searches);
     await color(page, 'Red'); check(await shown(page) === '1101', 'part and color fill in by themselves');
-    check((await names(page)).join('|') === 'Brick 2 x 2 Round <b>|Brick 2 x 2 with Face Print' && (await page.$$eval('.find-row', r => r.every(x => /Red/.test(x.textContent)))), 'others are offered in red only, plain ones first');
+    check((await names(page)).join('|') === 'Brick 2 x 2 Corner|Brick 2 x 2 Round <b>|Brick 2 x 2 x 3|Brick 2 x 2|Duplo Brick 2 x 2|Brick 2 x 2 with Face Print' && await page.inputValue('#find-q') === 'red 2x2 brick' && /3003-4/.test(await page.getAttribute('#a-pic img', 'src')) && (await page.$$eval('.find-row', r => r.every(x => /Red/.test(x.textContent)))), 'the plain brick is chosen whatever the order; then close ones, taller ones, the old mold, Duplo and prints, all in red');
     await page.screenshot({ path: out + '/15-words.png' });
     await page.click('.find-row:has-text("Round")'); await color(page, 'Red');
     check(await text(page, '#a-name') === 'Brick 2 x 2 Round <b>' && await page.inputValue('#find-q') === '3941', 'picking another keeps the color');
     await page.click('#a-cancel');
     const type = async (words, want, then) => { await page.click('#add-part'); searches.length = 0; await page.fill('#find-q', words); await page.press('#find-q', 'Enter'); await then(); check(searches[0] === want, `“${words}” -> ${searches[0]}`); await page.click('#a-cancel'); };
     const listed = () => says(page, 'Pick|Not this|other colors');
-    await type('2 by 4 bricks in trans red', 'brick in 2 x 4|36', listed);
+    await type('2 by 4 bricks in trans red', 'brick 2 x 4|36', listed);
     await type('dark blue slope', 'slope|272', listed);
     await type('light grey plate 1x2', 'plate 1 x 2|7', listed);
     await type('gray brick 2x4', 'brick 2 x 4|', async () => { await named(page, 'Brick 2 x 4'); await page.waitForSelector('#a-colors button'); check(await colors(page) === 'Light Bluish Gray', 'a gray one: asks which gray'); });
@@ -177,6 +191,32 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
     check((await names(page)).length === 130 && !(await page.$('#find-more')), 'Show more reaches the next page and the end');
   }
 
+  // Everyday words against a catalog that answers the way the real one does
+  async function everyday() {
+    catalog = true;
+    const page = await open('index.html', { width: 1280, height: 900 }, 'goodkey');
+    await page.evaluate(() => { const c = { colorID: 4, colorName: 'Red', colorRGB: 'C91A09', quantity: 1 }; Store.addLoose({ partNumber: '32000', partName: 'Technic Brick 1 x 2 [2 Pin Holes]', ...c }); Store.addLoose({ partNumber: '3299', partName: 'Brick Sloped 33° 2 x 4 Double', ...c }); });
+    for (const [words, number, rest] of [['red 2x2 brick', '3003', '2357 3039 3941 30145 3437 11169 11170'], ['Brick 2X2 Red', '3003', '2357 3039 3941 30145 3437 11169 11170'], ['blue 2x4 plate', '3020', '41769'], ['a blue plate 4 x 2', '3020', '41769'],
+      ['black 1x2 tile', '3069b', '3069a 2412b'], ['red 2x4 bricks', '3001', null], ['round 2x2 plate in red', '4032', ''], ['duplo 2x2 brick', '3437', '11169 11170'], ['red 1x4 brick', '3010', '']]) {
+      await page.click('#add-part'); await page.fill('#find-q', words); await page.press('#find-q', 'Enter');
+      await page.waitForFunction(() => { const t = document.querySelector('#find-status').textContent; return !/Searching/.test(t) && (t || document.querySelector('#a-name').textContent !== 'No brick selected'); });
+      const got = await page.$eval('#a-form', f => f.querySelector('#a-pic img') && f.querySelector('#a-pic img').src.length ? document.querySelector('#a-name').textContent : ''), want = CATALOG.find(c => c[0] === number)[1];
+      const list = (await page.$$eval('.find-row .small', e => e.map(x => x.textContent.split(' ·')[0]))).join(' ');
+      check(got === want && (rest === null ? /^3299 3001old|^3001old/.test(list) && !/32000|11120/.test(list) : list === rest), `“${words}” -> ${number} ${got}; then ${list.slice(0, 60)}`);
+      if (words === 'red 2x2 brick') {
+        check((await page.$$eval('.find-row img', i => i.map(x => x.getAttribute('src'))))[0].endsWith('/ldraw/4/2357.png'), 'pictures are in red');
+        await page.screenshot({ path: out + '/17-everyday.png' });
+      }
+      await page.click('#a-cancel');
+    }
+    // No drawing in that color: the usual picture
+    await page.route('**/ldraw/**', r => r.fulfill({ status: 404, body: '' }));
+    await page.click('#add-part'); await page.fill('#find-q', 'green 2x2 brick');
+    await page.waitForFunction(() => { const i = document.querySelector('.find-row img'); return i && !/ldraw/.test(i.src); });
+    check(true, 'without a red picture, the usual one shows');
+    catalog = false;
+  }
+
   async function slow() {
     slowColors = 2500;
     const page = await open('index.html', { width: 1280, height: 720 }, 'goodkey');
@@ -213,6 +253,7 @@ const check = (ok, msg) => { console.log((ok ? 'ok: ' : 'FAIL: ') + msg); if (!o
   // Independent pages; main counts searches, so it goes first.
   await main();
   await slow();
+  await everyday();
   await Promise.all([edges(), noKey(), look('index.html', { width: 390, height: 844 }, 'phone'),
     look('index.html', wide, 'wide')]);
   check(errors.length === 0, 'no JS errors ' + JSON.stringify(errors));

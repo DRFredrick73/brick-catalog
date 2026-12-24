@@ -102,29 +102,73 @@ var Rebrickable = (function () {
       color: { id: j.color.id, name: j.color.name, rgb: j.color.rgb || "", isTrans: !!j.color.is_trans } };
   }
 
-  // GET /lego/parts/?search= : one page of parts whose name or number matches the words.
-  // Pass the previous answer's next to get the following page. colorID: only parts that come in that color.
-  // Returns { parts, count, next }.
+  // GET /lego/parts/?search= : parts whose name or number has the words. colorID: only parts that come in that color.
+  // Pass the previous answer's next to get more. Returns { parts, count, next }.
+  // Rebrickable looks for each word anywhere ("brick 2 x 2" also finds "Brick Magnet 2 x 8") and answers in order of
+  // part number, so the plain brick can be far down. So pages are as big as allowed, a search with a size reads on
+  // until the plain part turns up, other sizes are left out, and rankParts puts the rest in order.
   async function searchParts(query, apiKey, next, colorID, fetchImpl) {
-    var url = next || BASE + "parts/?page_size=100&search=" + encodeURIComponent(query) + (colorID >= 0 ? "&color_id=" + colorID : "");
-    var j = await get(url, apiKey, "Rebrickable has no more parts for this search.", fetchImpl);
-    var parts = j.results.map(function (p) {
-      return { partNumber: p.part_num, name: p.name, imageURL: p.part_img_url || "" };
-    });
-    return { parts: rankParts(parts, query), count: j.count || parts.length, next: j.next || null };
+    var url = next || BASE + "parts/?page_size=1000&search=" + encodeURIComponent(query) + (colorID >= 0 ? "&color_id=" + colorID : "");
+    var parts = [], count = 0, sized = !!nameParts(query).size;
+    for (var pages = 0; url && pages < (sized ? 4 : 1); pages++) {
+      var j = await get(url, apiKey, "Rebrickable has no more parts for this search.", fetchImpl);
+      parts = parts.concat(j.results.map(function (p) {
+        return { partNumber: p.part_num, name: p.name, imageURL: p.part_img_url || "" };
+      }));
+      count = j.count || parts.length;
+      url = j.next || null;
+      if (parts.some(function (p) { return partRank(p, query) <= 1; })) break;
+    }
+    var fits = parts.filter(function (p) { return sizeFits(p, query); });
+    return { parts: rankParts(fits.length || next ? fits : parts, query), count: count, next: url };
   }
 
-  // The exact number first, then plain parts, then printed ones (there can be hundreds of
-  // prints of one brick). Otherwise keeps Rebrickable's order.
+  // A part's name, or what was searched, taken apart: "Brick 2 x 2 Corner" ->
+  // { words: ["brick", "corner"], before: ["brick"] (the words before the size), size: "2 x 2" }.
+  function nameParts(text) {
+    var t = String(text || "").toLowerCase().replace(/[°,()]/g, " ").replace(/(\d)\s*[x×]\s*(?=\d)/g, "$1 x ").replace(/\s+/g, " ").trim();
+    var m = /(?:^| )(\d+(?:\/\d+)?(?: x \d+(?:\/\d+)?)+)(?= |$)/.exec(t);
+    var split = function (s) { return s.split(" ").filter(Boolean); };
+    var before = split(m ? t.slice(0, m.index) : t);
+    return { words: before.concat(m ? split(t.slice(m.index + m[0].length)) : []), before: before, size: m ? m[1] : "" };
+  }
+  function turned(size) { return size.split(" x ").reverse().join(" x "); }
+  // Is it the size that was asked for? 4 x 2 is 2 x 4 too, and 2 x 2 x 3 may be meant by 2 x 2.
+  function sizeFits(part, query) {
+    var q = nameParts(query).size, s = nameParts(part.name).size;
+    return !q || part.partNumber.toLowerCase() === String(query).trim().toLowerCase() || s === q || s === turned(q) || s.indexOf(q + " x ") === 0;
+  }
+
+  // How well a part answers a search; lower is better, and 0 or 1 is just what was asked for.
+  // 0: the exact number. 0.5: the plain part, or 1 with its size turned around ("Brick 2 x 2"; plain tiles are called "Tile 1 x 2 with Groove").
+  // 2: that with something added ("Brick 2 x 2 Corner"). 3: the same kind ("Brick Round 2 x 2"). 4: others.
+  // 5: taller ones ("Brick 2 x 2 x 3"). 6: old versions. 7: other systems, like Duplo. 8: printed ones.
+  var OTHER_SYSTEMS = /\b(duplo|quatro|primo|modulex|magnet|sticker|znap|scala|fabuland|belville|clikits|foam|soft)\b/i;
+  function partRank(part, query) {
+    var number = part.partNumber.toLowerCase(), text = String(query || "").trim().toLowerCase();
+    if (number === text) return 0;
+    if (!/print/.test(text) && (/\d[a-z]*(pr|pat|pb|px|ps|p)\d+/.test(number) || /\bprint(ed|s)?\b/i.test(part.name))) return 8;
+    var other = OTHER_SYSTEMS.exec(part.name);
+    if (other && text.indexOf(other[1].toLowerCase()) < 0) return 7;
+    if (/\dold$/.test(number)) return 6;
+    var q = nameParts(text), n = nameParts(part.name.replace(/ with groove$/i, ""));
+    if (q.size && n.size !== q.size && n.size !== turned(q.size)) return 5;
+    var asked = function (w) { return q.words.indexOf(w) >= 0; };
+    var same = n.words.length === q.words.length && n.words.every(asked) && q.words.every(function (w) { return n.words.indexOf(w) >= 0; });
+    if (same) return n.size === q.size ? 0.5 : q.size ? 1 : 3;
+    if (!asked(n.words[0])) return 4;
+    return q.size && n.before.every(asked) ? 2 : 3;
+  }
+  // The best answers first. Between equals: ones the owner has, then the shortest name (the plainest part).
   function rankParts(parts, query) {
-    var q = String(query || "").trim().toLowerCase();
-    var rank = function (p) {
-      if (p.partNumber.toLowerCase() === q) return 0;
-      return /\d[a-z]?(pr|pat|pb|px|ps|p)\d+/i.test(p.partNumber) || /\bprint(ed)?\b/i.test(p.name) ? 2 : 1;
-    };
-    return parts.map(function (p, i) { return { p: p, r: rank(p), i: i }; })
-      .sort(function (a, b) { return a.r - b.r || a.i - b.i; })
+    return parts.map(function (p, i) { return { p: p, r: partRank(p, query), i: i }; })
+      .sort(function (a, b) { return a.r - b.r || (b.p.owned || 0) - (a.p.owned || 0) || a.p.name.length - b.p.name.length || a.i - b.i; })
       .map(function (x) { return x.p; });
+  }
+
+  // Where Rebrickable keeps its drawing of a part in a color. Not every part has one.
+  function drawingURL(partNumber, colorID) {
+    return "https://cdn.rebrickable.com/media/parts/ldraw/" + colorID + "/" + encodeURIComponent(partNumber) + ".png";
   }
 
   // GET /lego/parts/{part_num}/colors/{color_id}/ : the picture of a part in one color.
@@ -343,6 +387,10 @@ var Rebrickable = (function () {
     looksLikeElement: looksLikeElement,
     getElement: getElement,
     searchParts: searchParts,
+    rankParts: rankParts,
+    partRank: partRank,
+    sizeFits: sizeFits,
+    drawingURL: drawingURL,
     getPartColorImage: getPartColorImage,
     getPartColors: getPartColors,
     getThemes: getThemes,

@@ -543,7 +543,7 @@
       p.owned += h.quantity;
       if (!p.imageURL) p.imageURL = h.imageURL;
     });
-    return list.sort(function (a, b) { return b.owned - a.owned; });
+    return Rebrickable.rankParts(list.filter(function (p) { return Rebrickable.sizeFits(p, q); }), q);
   }
 
   // What someone typed to find a part: "red 2x2 bricks" -> { q: "brick 2 x 2", color: Red }, the way Rebrickable
@@ -557,6 +557,9 @@
     if (!color) t = t.replace(/ trans-/g, " trans ");
     if (!color && cut("clear")) color = colors.find(function (c) { return /^trans-clear$/i.test(c.name); }) || null;
     if (!color && colors.length) hint = LOOSE_COLORS.find(cut) || "";
+    // Words that aren't in the names of parts would find nothing.
+    var said = tidySearch(t);
+    t = said.replace(/(^| )(?:(?:in|a|an|the|of|lego|colou?r|colou?red|pieces?|parts?)(?= |$) ?)+/g, "$1").trim() || said;
     var q = tidySearch(t), size = /(?:^| )(\d+(?:\/\d+)?(?: x \d+(?:\/\d+)?)+)(?= |$)/.exec(q);
     q = q.split(" ").map(function (w) { return /^[a-z]{4,}$/.test(w) && /[^siu]s$/.test(w) ? w.slice(0, -1) : w; }).join(" ");
     if (size) { // the kind of part first, then its size, then the rest
@@ -575,11 +578,23 @@
     var timer = null, run = 0, last = "", form = options || null, asked = { q: "", color: null, hint: "" };
     var found = [], next = null, shown = FIND_STEP;
 
+    // In the color that was asked for, or the part's usual picture when there's none.
+    function picture(p, c) {
+      if (!asked.color || p.color || p.otherColors || p.owned && p.imageURL) return img(p.imageURL, "thumb");
+      return '<img class="thumb" alt="" loading="lazy" src="' + esc(Rebrickable.drawingURL(p.partNumber, c.id)) + '" data-usual="' + esc(p.imageURL) + '">';
+    }
+    box.addEventListener("error", function (e) { // (errors of pictures don't bubble)
+      var usual = e.target.dataset && e.target.dataset.usual;
+      if (usual === undefined) return;
+      delete e.target.dataset.usual;
+      if (usual) e.target.src = usual; else e.target.style.visibility = "hidden";
+    }, true);
+
     function clear() { run++; last = ""; found = []; next = null; box.innerHTML = ""; note.textContent = ""; }
     function draw(busy) {
       box.innerHTML = found.slice(0, shown).map(function (p, i) {
         var c = p.color || asked.color;
-        return '<li><button type="button" class="find-row" data-i="' + i + '">' + img(p.imageURL, "thumb") +
+        return '<li><button type="button" class="find-row" data-i="' + i + '">' + picture(p, c) +
           '<span><span class="name">' + esc(p.name) + '</span><span class="muted small">' + esc(p.partNumber) +
           (c && !p.otherColors ? " · " + swatch(c.rgb) + esc(c.name) : "") + (p.owned ? " · you have " + num(p.owned) : "") + "</span></span></button></li>";
       }).join("") + (!busy && (found.length > shown || next)
@@ -621,9 +636,11 @@
         var have = {};
         found.forEach(function (p) { have[p.partNumber.toLowerCase()] = true; });
         found = found.concat(r.parts.filter(function (p) { return !have[p.partNumber.toLowerCase()]; }));
+        // Best answers first, the owner's own among equals. More pages only add to the end.
+        if (!page) found = Rebrickable.rankParts(found, q);
         next = r.next;
         note.textContent = !found.length ? "No part matches. Try fewer words, like “plate 2 x 4” or “wheel”."
-          : found[0].otherColors ? "Nothing like this in " + asked.color.name + ". These come in other colors." : "Pick the one that matches your part.";
+          : found.every(function (p) { return p.otherColors; }) ? "Nothing like this in " + asked.color.name + ". These come in other colors." : "Pick the one that matches your part.";
         if (!page) settle();
         draw();
       }).catch(function (err) {
@@ -640,8 +657,8 @@
     // In the form: the only match, or the one with exactly this number or name, is chosen right away.
     function settle() {
       if (!form) return;
-      var is = function (p) { return p.partNumber.toLowerCase() === asked.q || p.name.toLowerCase() === asked.q; };
-      var best = found.find(function (p) { return !p.otherColors && is(p); }) || (found.length === 1 ? found[0] : null);
+      var is = function (p) { return Rebrickable.partRank(p, asked.q) <= 1; };
+      var best = Rebrickable.rankParts(found.filter(function (p) { return !p.otherColors && is(p); }), asked.q)[0] || (found.length === 1 ? found[0] : null);
       if (best) {
         found = found.filter(function (p) { return p !== best; });
         if (/^\d[\w.-]*$/.test(asked.q)) { found = []; next = null; }
@@ -697,7 +714,7 @@
         '<button type="button" id="a-open" tabindex="-1" aria-label="Show the colors">▾</button></div><ul class="a-list" id="a-colors" role="listbox" aria-label="Colors" hidden></ul>' +
         '<p class="small" id="a-color-note" role="status"></p></div>') +
       '<div id="a-step-n" hidden><label>Quantity<input id="a-n" type="number" min="1" max="100000" inputmode="numeric"></label>' +
-      '<div class="a-checks"><label class="check"><input type="checkbox" id="a-known"> Location known</label><label class="check" id="a-split-box"><input type="checkbox" id="a-split"> Different locations</label></div>' +
+      '<div class="a-checks"><label class="check"><input type="checkbox" id="a-known"> Location known</label><label class="check" id="a-split-box"><input type="checkbox" id="a-split"> In Different Locations</label></div>' +
       '<div id="a-places" style="display:grid;gap:10px"></div><button type="button" id="a-more">+ Add location</button><p class="muted small" id="a-rest" role="status"></p>' +
       '<label class="check" id="a-same-box"><input type="checkbox" id="a-same" checked> <span></span></label></div>' +
       '<p class="error" id="a-error" role="alert" hidden></p>' +
