@@ -1625,8 +1625,8 @@
     var sets = Store.listSets(id), picture = collage(sets);
     var completes = list.useSets || items.some(function (i) { return i.kind === "set" && (!i.coll || also.indexOf(i.coll) >= 0); });
     main.innerHTML = '<p><a href="#lists">← Build lists</a></p><div class="' + (picture ? "detail" : "") + '">' + picture + "<div><h1>" + esc(list.name) + "</h1>" +
-      (sets.length > 1 ? '<ul class="list-sets" id="list-sets" aria-label="Sets in this list">' + sets.map(function (s) {
-        return "<li>" + img(s.imageURL, "thumb") + '<span><strong>' + esc(s.name) + (s.copies > 1 ? " ×" + s.copies : "") + '</strong><span class="muted small">' + esc(s.setNumber) + "</span></span></li>";
+      (sets.length ? '<ul class="list-sets" id="list-sets" aria-label="Sets in this list">' + sets.map(function (s) {
+        return "<li>" + img(s.imageURL, "thumb") + '<span><strong>' + esc(s.name) + (s.copies > 1 ? " ×" + s.copies : "") + '</strong><span class="muted small">' + esc(s.setNumber) + '</span></span><button data-remove-set="' + esc(s.setNumber) + '" aria-label="Remove ' + esc(s.name) + '">Remove…</button></li>';
       }).join("") + "</ul>" : "") +
       (list.notes ? '<p style="white-space:pre-wrap">' + esc(list.notes) + "</p>" : "") +
       (t.need ? '<p id="list-sum"><strong>' + (t.buy ? "You have " + (t.estimate ? "about " : "") + percent(t.need - t.buy, t.need) + " of the pieces." : t.estimate ? "You probably have every piece." : "You have every piece!") + "</strong>" +
@@ -1669,6 +1669,7 @@
     on($("#l-delete"), "click", function () {
       confirmDialog("Delete " + list.name + "?", "Only the list goes. Your pieces stay as they are.", "Delete list", function () { location.hash = "lists"; Store.deleteList(id); });
     });
+    $all("[data-remove-set]").forEach(function (b) { on(b, "click", function () { removeSet(id, b.dataset.removeSet); }); });
     $all("#list-stats [data-show]").forEach(function (b) {
       on(b, "click", function () { 
         var at = $all("#list-stats [data-show]").indexOf(b), y = window.scrollY;
@@ -1680,6 +1681,44 @@
     });
     on($("#l-more"), "click", function () { listState.shown += PAGE; var y = window.scrollY; renderList(id); window.scrollTo(0, y); });
     if ($("#want-list")) bindRows($("#want-list"), function (key) { openWant(id, key); });
+  }
+
+  // Takes a set off a list: its parts, and its picture.
+  async function removeSet(id, setNumber) {
+    var find = function () { return Store.listSets(id).find(function (s) { return s.setNumber === setNumber; }); };
+    var set = find(), lines = null, closed = false;
+    if (!set) return;
+    var show = function (body, buttons, bind) {
+      openDialog("<h2>Remove " + esc(set.name) + "?</h2>" + body + '<div class="actions"><button id="rs-cancel">Cancel</button>' + buttons + "</div>", function (root) {
+        on($("#rs-cancel", root), "click", closeDialog);
+        if (bind) bind(root);
+      });
+    };
+    if (!set.parts) {
+      // Added before lists kept each set's parts, so they're looked up again.
+      show('<p role="status">Asking Rebrickable which parts are its…</p>', "");
+      dialog.addEventListener("close", function () { closed = true; }, { once: true });
+      try {
+        lines = Rebrickable.consolidate(await Rebrickable.getSetParts(setNumber, Store.getSetting("apiKey", "")), false);
+      } catch (err) {
+        if (!closed) show('<p class="error" id="rs-error">' + esc(err.message) + "</p><p>Its parts are needed to take it off the list. Nothing was changed.</p>", "");
+        return;
+      }
+      if (closed) return;
+      set = find();
+      if (!set) { closeDialog(); return; }
+    }
+    var count = function (copies) { return totalQty(Store.listSetParts(id, set, copies, lines)); };
+    show('<div class="part-head">' + img(set.imageURL, "thumb big-thumb") + '<p style="margin:0" id="rs-text">This takes ' + countOf(count(set.copies), "piece") + " off the list" +
+      (set.copies > 1 ? " for all " + set.copies + " copies, or " + num(count(1)) + " for one" : "") + ". Other sets' parts, and ones you added yourself, stay.</p></div>",
+      (set.copies > 1 ? '<button id="rs-one">Remove one</button>' : "") + '<button class="primary" id="rs-all">' + (set.copies > 1 ? "Remove all " + set.copies : "Remove set") + "</button>", function (root) {
+        var go = function (copies) {
+          closeDialog();
+          toast(Store.removeListSet(id, setNumber, copies, lines) ? set.name + " is off the list." : "It was already taken off.");
+        };
+        on($("#rs-one", root), "click", function () { go(1); });
+        on($("#rs-all", root), "click", function () { go(set.copies); });
+      });
   }
 
   // What to buy for every list together, using each owned piece only once.
@@ -1728,18 +1767,21 @@
   }
 
   // Starts a list (id null) or adds to one: a set's parts, a parts file, or parts picked one by one.
-  function addToList(id) {
+  // typed: what was in the form, after going back from a set's preview.
+  function addToList(id, typed) {
     var list = id ? Store.list(id) : null, run = 0;
+    typed = typed || { name: "", number: "" };
+    if (id && !list) { closeDialog(); return; }
     openDialog("<h2>" + (list ? "Add to " + esc(list.name) : "New list") + '</h2><form id="nl-form" style="display:grid;gap:14px">' +
-      (list ? "" : '<label>Name<input id="nl-name" maxlength="120" autocomplete="off" placeholder="like “Mindstorms robot” (a set\'s own name if left empty)"></label>') +
+      (list ? "" : '<label>Name<input id="nl-name" maxlength="120" autocomplete="off" value="' + esc(typed.name) + '" placeholder="like “Mindstorms robot” (a set\'s own name if left empty)"></label>') +
       '<fieldset class="choice"><legend>Parts from</legend>' +
       '<label class="check"><input type="radio" name="nl-from" value="set" checked> A set, by its number</label>' +
-      '<label class="indent" data-for="set">Set number<input id="nl-number" autocomplete="off" placeholder="for example 31313"></label>' +
+      '<label class="indent" data-for="set">Set number<input id="nl-number" autocomplete="off" value="' + esc(typed.number) + '" placeholder="for example 31313"></label>' +
       '<label class="check"><input type="radio" name="nl-from" value="parts"> Parts I pick myself</label>' +
       '<label class="check"><input type="radio" name="nl-from" value="file"> A parts file (CSV)</label>' +
       '<label class="indent" data-for="file" hidden>File, like Rebrickable\'s parts list export<input id="nl-file" type="file" accept=".csv,.txt,text/csv,text/plain"></label></fieldset>' +
       '<p id="nl-status" role="status" style="margin:0" hidden></p>' +
-      '<div class="actions"><button type="button" id="nl-cancel">Cancel</button><button class="primary" type="submit" id="nl-ok">' + (list ? "Add" : "Create list") + "</button></div></form>",
+      '<div class="actions"><button type="button" id="nl-cancel">Cancel</button><button class="primary" type="submit" id="nl-ok">Next</button></div></form>',
       function (root) {
         var from = function () { return $("[name=nl-from]:checked", root).value; };
         var say = function (text, isError) { var s = $("#nl-status", root); s.hidden = !text; s.textContent = text; s.className = isError ? "error" : "muted"; };
@@ -1775,7 +1817,9 @@
               var lines = Rebrickable.consolidate(await Rebrickable.getSetParts(set.setNumber, key), false);
               if (mine !== run) return;
               if (!lines.length) throw new Error("Rebrickable lists no parts for " + set.name + ".");
-              finish({ name: name || set.name, setNumber: set.setNumber, imageURL: set.imageURL }, lines, countOf(totalQty(lines), "piece") + " added to the list.", set);
+              previewSet(id, set, lines, function () { addToList(id, { name: name, number: number }); }, function () {
+                finish({ name: name || set.name, setNumber: set.setNumber, imageURL: set.imageURL }, lines, countOf(totalQty(lines), "piece") + " added to the list.", set);
+              });
             } else {
               var file = $("#nl-file", root).files[0];
               if (!file) throw new Error("Choose a file first.");
@@ -1795,6 +1839,21 @@
           }
         });
       });
+  }
+  // Shows a set before it goes on a list, in case the number was wrong. id: the list, or null for a new one.
+  function previewSet(id, set, lines, back, add) {
+    var had = id ? Store.listSets(id).find(function (s) { return s.setNumber === set.setNumber; }) : null;
+    var need = totalQty(lines), have = Store.checkBuild(lines, {}).have;
+    openDialog("<h2>Is this the right set?</h2>" + (set.imageURL ? '<img class="set-pic" alt="" src="' + esc(set.imageURL) + '" onerror="this.hidden=true">' : "") +
+      '<div id="ps-facts"><div class="big">' + esc(set.name) + '</div><div class="muted">' + esc(set.setNumber) + (set.year ? " · " + esc(set.year) : "") + "</div>" +
+      '<p style="margin:8px 0 0">' + countOf(need, "piece") + " of " + countOf(lines.length, "kind") + ". You have " + num(have) + " of them outside complete sets.</p></div>" +
+      (had ? '<p class="status-box" style="margin:0" id="ps-had">This set is already on the list' + (had.copies > 1 ? " " + had.copies + " times" : "") + ". Adding it again asks for its pieces once more.</p>" : "") +
+      '<div class="actions"><button id="ps-cancel" style="margin-right:auto">Cancel</button><button id="ps-back">Change number</button><button class="primary" id="ps-ok">' +
+      (id ? had ? "Add it again" : "Add this set" : "Create list") + "</button></div>", function (root) {
+      on($("#ps-cancel", root), "click", closeDialog);
+      on($("#ps-back", root), "click", function () { back(); $("#nl-number").select(); });
+      on($("#ps-ok", root), "click", add);
+    });
   }
   // Fills in names and pictures. Returns the part numbers Rebrickable doesn't know.
   async function nameParts(lines, key) {

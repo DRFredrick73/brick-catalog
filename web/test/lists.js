@@ -56,7 +56,12 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   check(true, 'an unknown set is explained');
   await page.fill('#nl-number', '77'); await page.click('#nl-ok'); await page.click('#nl-cancel'); await page.waitForTimeout(1000);
   check(await page.evaluate(() => Store.data.lists.length) === 0, 'cancelled while it was loading: nothing is added');
-  await page.click('#new-list'); await page.fill('#nl-number', '31313'); await page.click('#nl-ok');
+  await page.click('#new-list'); await page.fill('#nl-name', 'My robot'); await page.fill('#nl-number', '77'); await page.click('#nl-ok'); await page.waitForSelector('#ps-ok');
+  check(/Slow/.test(await text('#ps-facts')) && await page.evaluate(() => Store.data.lists.length) === 0, 'a set is shown before anything is added');
+  await page.click('#ps-back'); check(await page.inputValue('#nl-name') === 'My robot' && await page.inputValue('#nl-number') === '77-1', 'wrong number: back to the form, still filled in');
+  await page.fill('#nl-name', ''); await page.fill('#nl-number', '31313'); await page.click('#nl-ok'); await page.waitForSelector('#ps-ok');
+  check(/Robot <EV3>31313-1 · 2013/.test(await text('#ps-facts')) && /26 pieces of 2 kinds\. You have 15 of them/.test(await text('#ps-facts')), 'the summary: ' + await text('#ps-facts'));
+  await page.click('#ps-ok');
   await page.waitForSelector('#want-list');
   check(await text('h1') === 'Robot <EV3>' && await tiles() === '26,12,3,2,11', "the plan's example, 20 pins and 6 bricks: needed, bins, not located, in sets, to buy: " + await tiles());
   const pins = await text('#want-list .row:has-text("Pin")');
@@ -143,17 +148,37 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   await page.waitForSelector('#want-list'); check(await text('h1') === 'Robot <EV3>', 'a checked set can be saved as a list');
 
   // Several sets in one list
-  await page.click('#tabs a[href="#lists"]'); await page.click('#new-list'); await page.fill('#nl-name', 'Many sets'); await page.fill('#nl-number', '500'); await page.click('#nl-ok'); await page.waitForSelector('#want-list');
-  check((await page.$$('.collage.n1 img')).length === 1 && !(await page.$('#list-sets')), 'one set: its own picture');
-  const addSet = async n => { await page.click('#l-add'); await page.fill('#nl-number', n); await page.click('#nl-ok'); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
+  await page.click('#tabs a[href="#lists"]'); await page.click('#new-list'); await page.fill('#nl-name', 'Many sets'); await page.fill('#nl-number', '500'); await page.click('#nl-ok'); await page.click('#ps-ok'); await page.waitForSelector('#want-list');
+  check((await page.$$('.collage.n1 img')).length === 1 && (await page.$$('#list-sets li')).length === 1, 'one set: its own picture, and its name');
+  const addSet = async n => { await page.click('#l-add'); await page.fill('#nl-number', n); await page.click('#nl-ok'); await page.click('#ps-ok'); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
   for (const [n, count] of [['501', 2], ['502', 3], ['502', 3], ['503', 4], ['504', 4]]) {
     await addSet(n); check((await page.$$(`.collage.n${count} img`)).length === count, `with set ${n}: ${count} pictures`);
     if (count > 1) await (await page.$('.detail')).screenshot({ path: `${out}/66-collage-${n}.png` });
   }
   check((await page.$$('#list-sets li')).length === 5 && /Extra 2 ×2/.test(await text('#list-sets')) && /^6,/.test(await tiles()), 'every set is named, and their parts are pooled: ' + await text('#list-sets'));
   await page.reload(); check((await page.$$('#list-sets li')).length === 5, 'kept after a reload');
+  // Taking sets off again
+  await page.click('#l-add'); await page.fill('#nl-number', '501'); await page.click('#nl-ok'); await page.waitForSelector('#ps-ok');
+  check(/already on the list/.test(await text('#ps-had')), 'warns when the set is already there'); await page.screenshot({ path: out + '/68-confirm.png' }); await page.click('#ps-cancel');
+  await page.evaluate(() => Store.addWants(location.hash.slice(6), [{ partNumber: '3023', partName: 'Plate 1 x 2', colorID: 4, colorName: 'Red', colorRGB: '', imageURL: '', quantity: 10 }]));
+  const off = async (n, button) => { await page.click(`[data-remove-set="${n}-1"]`); await page.waitForSelector(button); const t = await text('#rs-text'); await page.click(button); return t; };
+  await page.click('[data-remove-set="502-1"]'); await page.screenshot({ path: out + '/69-remove.png' }); await page.click('#rs-cancel');
+  check(/^16,/.test(await tiles()), 'cancelling changes nothing');
+  const t1 = await off('502', '#rs-one'); check(/2 pieces .*all 2 copies, or 1 for one/.test(t1) && /^15,/.test(await tiles()) && !/×2/.test(await text('#list-sets')), 'one of two copies comes off: ' + t1);
+  await off('500', '#rs-all'); await off('502', '#rs-all');
+  check(/^13,/.test(await tiles()) && (await page.$$('.collage.n3 img')).length === 3 && !/Extra 0/.test(await text('#list-sets')), 'a set, its parts and its picture are gone; the other parts stay');
+  await page.reload(); check((await page.$$('#list-sets li')).length === 3, 'and stay gone after a reload, the first set too');
+  await page.evaluate(() => { const id = location.hash.slice(6); Store.setWant(id, '3023|4', 2); });
+  await off('501', '#rs-all'); await off('503', '#rs-all'); const t2 = await off('504', '#rs-all');
+  check(/^This takes 0 pieces/.test(t2) && await page.evaluate(() => Store.data.wants.every(w => w.quantity > 0)) && !(await page.$('.collage')), 'never below nothing, after counts changed by hand: ' + t2);
+  // A set from before its parts were kept: they're looked up
+  await page.evaluate(() => { const id = location.hash.slice(6); Store.addWants(id, [{ partNumber: '3673', partName: 'Pin', colorID: 0, colorName: 'Black', colorRGB: '', imageURL: '', quantity: 21 }], { setNumber: '31313-1', name: 'EV3' }); Store.data.listSets.forEach(s => { if (s.setNumber === '31313-1') s.parts = ''; }); Store.addWants(id, [], { setNumber: '404-1', name: 'Gone' }); });
+  const t3 = await off('31313', '#rs-all'); check(/20 pieces/.test(t3) && await page.evaluate(() => Store.data.wants.find(w => w.listID === location.hash.slice(6) && w.partNumber === '3673').quantity) === 1, 'without its parts written down, they are looked up: ' + t3);
+  await page.click('[data-remove-set="404-1"]'); await page.waitForSelector('#rs-error'); await page.click('#rs-cancel');
+  check(/Gone/.test(await text('#list-sets')), "and if they can't be, nothing changes");
+  for (const n of ['500', '501', '502', '503', '504']) await addSet(n);
   const many = await page.evaluate(() => location.hash);
-  await page.click('#tabs a[href="#lists"]'); await page.waitForSelector('.card'); check(/5 sets/.test(await text('.card:has-text("Many sets")')), 'the card says how many sets');
+  await page.click('#tabs a[href="#lists"]'); await page.waitForSelector('.card'); check(/6 sets/.test(await text('.card:has-text("Many sets")')), 'the card says how many sets');
   await page.screenshot({ path: out + '/67-cards.png' });
   await page.evaluate(m => { location.hash = m; }, many); await page.click('#l-delete'); await page.click('#cf-ok');
   check(await page.evaluate(m => !Store.data.listSets.some(s => '#list-' + s.listID === m), many), 'they go with the list');
@@ -186,7 +211,7 @@ const row = (n, c, q, spare) => ({ part: { part_num: n, name: NAMES[n], part_img
   check(!odd.length, '400 random cases: no piece used twice, every line adds up ' + odd.slice(0, 3));
 
   const phone = await open({ width: 390, height: 844 });
-  await phone.click('#new-list'); await phone.fill('#nl-number', '31313'); await phone.click('#nl-ok'); await phone.waitForSelector('#want-list');
+  await phone.click('#new-list'); await phone.fill('#nl-number', '31313'); await phone.click('#nl-ok'); await phone.waitForSelector('#ps-ok'); await phone.screenshot({ path: out + '/68-confirm-phone.png' }); await phone.click('#ps-ok'); await phone.waitForSelector('#want-list');
   check(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a phone');
   await phone.screenshot({ path: out + '/65-phone.png', fullPage: true });
   check(errors.length === 0, 'no JS errors ' + JSON.stringify(errors));

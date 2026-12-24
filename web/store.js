@@ -12,7 +12,8 @@
 //     lost: how many, over all copies, are gone for good.
 //   BuildList: something to build or wish for. Nothing on it counts as owned.
 //   ListSet: a set whose parts were added to a list, to show what the list is made of. The parts themselves are
-//     pooled in Wants, so this changes no count. copies: how many times it was added.
+//     pooled in Wants, so this changes no count. copies: how many times it was added. parts: what one copy added,
+//     a line for each part: "<quantity> <group key>", to take it off again. Empty in the first ones made.
 //   Want: one kind of part, in one color, that a list needs, for one copy. No color (-1) means any will do.
 // Fields and records added after the Swift app (port them there): StorageLocation.purpose,
 // LegoSet.status, .locationID, .rank and .tag, Need, BuildList, ListSet and Want.
@@ -150,7 +151,7 @@ var Store = (function () {
       if (!listIDs[s.listID]) return;
       out.listSets.push({
         id: s.id || uid(), listID: s.listID, setNumber: String(s.setNumber || "?"), name: String(s.name || s.setNumber || "Set"),
-        imageURL: String(s.imageURL || ""), copies: Math.max(1, parseInt(s.copies, 10) || 1), addedAt: s.addedAt || now()
+        imageURL: String(s.imageURL || ""), copies: Math.max(1, parseInt(s.copies, 10) || 1), parts: String(s.parts || ""), addedAt: s.addedAt || now()
       });
     });
     (d.wants || []).forEach(function (w) {
@@ -790,17 +791,44 @@ var Store = (function () {
     var list = listByID(id), sets = data.listSets.filter(function (s) { return s.listID === id; });
     sets.sort(function (a, b) { return a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : a.id < b.id ? -1 : 1; });
     if (list && list.setNumber && !sets.some(function (s) { return s.setNumber === list.setNumber; }))
-      sets.unshift(newListSet(list, { setNumber: list.setNumber, name: "Set " + list.setNumber, imageURL: list.imageURL }, list.addedAt));
+      sets.unshift(newListSet(list, { setNumber: list.setNumber, name: "Set " + list.setNumber, imageURL: list.imageURL }, [], list.addedAt));
     return sets;
   }
-  function newListSet(list, set, addedAt) {
+  function newListSet(list, set, lines, addedAt) {
     return { id: list.id + "_" + set.setNumber, listID: list.id, setNumber: set.setNumber, name: set.name,
-      imageURL: set.imageURL || "", copies: 1, addedAt: addedAt || now() };
+      imageURL: set.imageURL || "", copies: 1, parts: partsText(lines), addedAt: addedAt || now() };
   }
-  function putListSet(list, set) {
+  function partsText(lines) { return lines.map(function (l) { return l.quantity + " " + groupKey(l); }).join("\n"); }
+  // What taking copies of a set off a list would take away: [{ want, quantity }]. lines: the set's parts, when its
+  // record doesn't have them. Never more than the list still asks for, because counts can be changed by hand.
+  function listSetParts(id, set, copies, lines) {
+    var byKey = {};
+    wantsOf(id).forEach(function (w) { byKey[groupKey(w)] = w; });
+    return (set.parts || partsText(lines || [])).split("\n").map(function (line) {
+      var at = line.indexOf(" "), w = byKey[line.slice(at + 1)];
+      return { want: w, quantity: w ? Math.min(w.quantity, copies * parseInt(line, 10)) : 0 };
+    }).filter(function (x) { return x.quantity > 0; });
+  }
+  // Takes copies of a set off a list, with their parts. Parts from other sets, or added by hand, stay.
+  function removeListSet(id, setNumber, copies, lines) {
+    var list = listByID(id), set = list && listSets(id).find(function (s) { return s.setNumber === setNumber; });
+    if (!set) return false;
+    copies = Math.min(copies, set.copies);
+    listSetParts(id, set, copies, lines).forEach(function (x) { x.want.quantity -= x.quantity; });
+    data.wants = data.wants.filter(function (w) { return w.listID !== id || w.quantity > 0; });
+    if (copies < set.copies) set.copies -= copies;
+    else {
+      data.listSets = data.listSets.filter(function (s) { return s !== set; });
+      if (list.setNumber === setNumber) { list.setNumber = ""; list.imageURL = ""; }
+    }
+    save();
+    return true;
+  }
+  function putListSet(list, set, lines) {
     var had = listSets(list.id).find(function (s) { return s.setNumber === set.setNumber; });
-    if (!had) { data.listSets.push(newListSet(list, set)); return; }
+    if (!had) { data.listSets.push(newListSet(list, set, lines)); return; }
     had.copies++;
+    if (!had.parts) had.parts = partsText(lines);
     if (data.listSets.indexOf(had) < 0) { had.name = set.name; data.listSets.push(had); }
   }
   // Adds parts to a list, onto the ones already there. A new list and its parts are one save.
@@ -820,7 +848,7 @@ var Store = (function () {
     var list = normalize({ lists: [Object.assign({}, fields, { id: uid(), addedAt: now() })] }).lists[0];
     data.lists.push(list);
     putWants(list, lines || []);
-    if (set) data.listSets.push(newListSet(list, set));
+    if (set) data.listSets.push(newListSet(list, set, lines));
     save();
     return list;
   }
@@ -828,7 +856,7 @@ var Store = (function () {
     var list = listByID(id);
     if (!list) return false;
     putWants(list, lines);
-    if (set) putListSet(list, set);
+    if (set) putListSet(list, set, lines);
     save();
     return true;
   }
@@ -1010,7 +1038,7 @@ var Store = (function () {
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,
     importSet: importSet, deleteSet: deleteSet, partOutSet: partOutSet, rebuildSet: rebuildSet, updateSet: updateSet,
     checkBuild: checkBuild,
-    list: listByID, listSets: listSets, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
+    list: listByID, listSets: listSets, listSetParts: listSetParts, removeListSet: removeListSet, addList: addList, addWants: addWants, updateList: updateList, deleteList: deleteList, setWant: setWant,
     stock: stock, listLines: listLines, matchStock: matchStock, sumRows: sumRows, sharedParts: sharedParts,
     normalize: normalize, useShared: useShared, leaveShared: leaveShared, setShared: setShared,
     replaceAll: replaceAll, localCopy: localCopy, setAsideLocal: setAsideLocal, asideCopy: asideCopy,

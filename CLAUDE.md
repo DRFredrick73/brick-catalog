@@ -26,7 +26,7 @@ Milestones are listed in README.md.
 - A set in pieces keeps its parts list as `needs` records. Logged pieces are matched with what those sets need, in the owner's set order; what's left is "not located". This is worked out each time (`tally` in `store.js`), never saved. The owner decided that pieces already in bins count toward a set added later.
   So a part's total is the larger of what's logged and what sets in pieces need, plus what's in complete sets. `web/test/pieces.js` checks that, with the example from the plan.
 - A build list (`lists`, its parts in `wants`) is something to build or wish for; nothing on it counts as owned. What it has and what's left to buy is worked out each time (`Store.matchStock`), in this order: bins, not located, and complete sets only when the list says so. Lists don't hold pieces back; `Store.sharedParts` finds where two count on the same ones.
-  The sets added to a list are remembered in `listSets`, only to show them (names, collage); their parts are pooled in `wants`.
+  The sets added to a list are remembered in `listSets`, to show them (names, collage) and to take them off again; their parts are pooled in `wants`. `parts` in a ListSet is what one copy added.
   A list can also look in the owner's other online collections: `Cloud.peek` reads one without opening it. That's 64 reads each time, so `peeks` in `app.js` keeps it for 2 minutes.
 - To count or list what's owned, use `Store.entries()`, not `Store.data.holdings`: it includes the "not located" pieces.
 - "Not located" (owned, nobody knows where) isn't "No bin yet" (logged, without a bin).
