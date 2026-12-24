@@ -121,6 +121,14 @@ const attempt = (page, code) => page.evaluate(code => new Function('db', 'V', 'r
   await bro.evaluate(id => Store.deleteList(id), listID);
   await dan.waitForFunction(() => !Store.data.lists.length && !Store.data.wants.length && !Store.data.listSets.length && /List not found/.test(document.querySelector('#main').textContent));
   check(await qty(dan, '3001') === 15, 'deleting it leaves the parts alone');
+  // ---- Many pieces at once: one person's upload, undone by the other while the first adds more
+  const up = await dan.evaluate(lines => Store.addUpload({ name: 'photo.csv' }, lines, null).upload.id, [want('3001', 6), want('8888', 4)]);
+  await bro.waitForFunction(() => Store.uploads().length === 1 && Store.data.holdings.some(h => h.partNumber === '8888'));
+  check(await qty(bro, '8888') === 4 && await qty(bro, '3001') === 21, 'an upload reaches the other person');
+  await Promise.all([bro.evaluate(id => { Store.undoUpload(id); }, up), dan.evaluate(line => { Store.addUpload({ name: 'more' }, [line], null); }, want('7777', 3))]);
+  for (const p of [dan, bro]) await p.waitForFunction(() => Store.uploads().length === 1 && Store.uploads()[0].name === 'more' && !Store.data.holdings.some(h => h.partNumber === '8888'));
+  check(await qty(dan, '3001') === 15 && await qty(bro, '7777') === 3, 'and can be undone by them, without touching what was added meanwhile');
+  await dan.evaluate(() => { Store.undoUpload(Store.uploads()[0].id); }); await bro.waitForFunction(() => !Store.uploads().length);
   await saved(dan); await saved(bro);
 
   // ---- Members

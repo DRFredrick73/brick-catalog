@@ -255,16 +255,25 @@ var Rebrickable = (function () {
     }
     return rows.map(function (r) { return r.map(function (c) { return c.trim(); }); });
   }
-  // Reads a parts list with the columns Part, Color and Quantity, the way Rebrickable exports it. A color is
-  // Rebrickable's number or its name; empty means any. Returns { lines, bad: [{ row, text, why }], spares }.
-  function parsePartsFile(text, colors) {
+  // The rows of a parts list, and which column is which (-1 for one it doesn't have).
+  function partsTable(text) {
     if (/^\s*</.test(text)) throw RebrickableError("format", "This is an XML file, not a CSV one. On Rebrickable, choose the CSV export for the parts list.");
     var rows = readCSV(text), head = rows[0].map(function (c) { return c.toLowerCase().replace(/[^a-z]/g, ""); });
     var column = function (names) { return names.reduce(function (at, n) { return at >= 0 ? at : head.indexOf(n); }, -1); };
-    var part = column(["part", "partnum", "partnumber", "partno", "blitemno", "itemno"]);
-    var color = column(["colorname", "colourname", "color", "colorid", "colour", "colourid"]);
-    var qty = column(["quantity", "qty", "count"]), spare = column(["isspare", "spare"]), start = 1;
-    if (part < 0 && color < 0 && qty < 0 && rows[0].length >= 3 && /^\d+$/.test(rows[0][2])) { part = 0; color = 1; qty = 2; start = 0; }
+    var t = { rows: rows, start: 1,
+      part: column(["part", "partnum", "partnumber", "partno", "blitemno", "itemno"]),
+      element: column(["element", "elementid", "elementnumber", "elementno"]),
+      color: column(["colorname", "colourname", "color", "colorid", "colour", "colourid"]),
+      qty: column(["quantity", "qty", "count"]), spare: column(["isspare", "spare"]),
+      name: column(["name", "partname", "description"]), unsure: column(["unsure", "check", "notes", "note"]) };
+    if (t.part < 0 && t.element < 0 && t.color < 0 && t.qty < 0 && rows[0].length >= 3 && /^\d+$/.test(rows[0][2])) { t.part = 0; t.color = 1; t.qty = 2; t.start = 0; }
+    return t;
+  }
+  function isAnyColor(c) { return !c || c === "-1" || +c === ANY_COLOR || /any color/i.test(c); }
+  // Reads a parts list with the columns Part, Color and Quantity, the way Rebrickable exports it. A color is
+  // Rebrickable's number or its name; empty means any. Returns { lines, bad: [{ row, text, why }], spares }.
+  function parsePartsFile(text, colors) {
+    var t = partsTable(text), rows = t.rows, part = t.part, color = t.color, qty = t.qty, spare = t.spare, start = t.start;
     if (part < 0 || color < 0 || qty < 0)
       throw RebrickableError("format", "The file needs a first row that names the columns: Part, Color and Quantity.");
     var out = { lines: [], bad: [], spares: 0 }, found = [];
@@ -277,12 +286,38 @@ var Rebrickable = (function () {
       if (spare >= 0 && /^(true|t|yes|1)$/i.test(r[spare] || "")) { out.spares += n; return; }
       var match = /^-?\d+$/.test(c) ? colors.find(function (x) { return x.id === +c; })
         : colors.find(function (x) { return x.name.toLowerCase() === c.toLowerCase(); });
-      var any = !c || c === "-1" || +c === ANY_COLOR || /any color/i.test(c);
+      var any = isAnyColor(c);
       if (!match && !any) return bad("Rebrickable has no color “" + c + "”");
       found.push({ partNumber: r[part], partName: "Part " + r[part], imageURL: "", quantity: n, isSpare: false,
         colorID: any ? -1 : match.id, colorName: any ? "Unknown" : match.name, colorRGB: any ? "" : match.rgb });
     });
     out.lines = consolidate(found, false);
+    return out;
+  }
+  // Reads a list of pieces to log: a file, or text copied from Claude. Unlike parsePartsFile it keeps every row, so
+  // the ones with a mistake can be fixed. Also takes an Element column (a part and its color in one number), the
+  // name the pieces were given (Name) and what to check (Unsure).
+  // Returns { rows: [{ partNumber, element, quantity, colorID, colorName, colorRGB, badColor, said, unsure }], skipped: [text] }.
+  function parsePieces(text, colors) {
+    text = String(text).replace(/\r\n?/g, "\n");
+    var fence = /```[^\n]*\n([\s\S]*?)```/.exec(text);
+    if (fence) text = fence[1];
+    // Words before the list, like "Here's what I found:"
+    var lines = text.split("\n"), top = lines.findIndex(function (l) { return /[,;\t]/.test(l) && /\b(part|element)/i.test(l) && /\b(quantity|qty|count)\b/i.test(l); });
+    var t = partsTable((top > 0 ? lines.slice(top) : lines).join("\n").trim());
+    if (t.qty < 0 || (t.part < 0 && t.element < 0))
+      throw RebrickableError("format", "The list needs a first row that names the columns: Part, Color and Quantity.");
+    var plain = function (s) { return s.toLowerCase().replace(/grey/g, "gray").replace(/[^a-z0-9]/g, ""); };
+    var out = { rows: [], skipped: [] }, cell = function (r, i) { return i >= 0 && r[i] || ""; };
+    t.rows.slice(t.start).forEach(function (r) {
+      if (!r.join("")) return;
+      if (r.filter(Boolean).length === 1) { out.skipped.push(r.join("")); return; } // a line of text, not a row
+      var c = cell(r, t.color), n = cell(r, t.qty), any = isAnyColor(c);
+      var match = any ? null : colors.find(function (x) { return /^\d+$/.test(c) ? x.id === +c : plain(x.name) === plain(c); });
+      out.rows.push({ partNumber: cell(r, t.part), element: cell(r, t.element), quantity: /^\d+$/.test(n) ? Math.min(100000, +n) : 0,
+        colorID: match ? match.id : -1, colorName: match ? match.name : "Unknown", colorRGB: match ? match.rgb : "",
+        badColor: any || match ? "" : c, said: cell(r, t.name), unsure: /^(no|false|0|sure|ok)$/i.test(cell(r, t.unsure)) ? "" : cell(r, t.unsure) });
+    });
     return out;
   }
   // The other way: rows for a file Rebrickable can import. lines: { partNumber, colorID, quantity }.
@@ -296,6 +331,8 @@ var Rebrickable = (function () {
   return {
     getParts: getParts,
     parsePartsFile: parsePartsFile,
+    parsePieces: parsePieces,
+    pause: 1000, // between requests when asking about many parts, one by one
     writePartsFile: writePartsFile,
     ANY_COLOR: ANY_COLOR,
     normalizeSetNumber: normalizeSetNumber,

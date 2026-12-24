@@ -54,6 +54,7 @@ In the web app, the key is saved to your sign-in, or only in that browser if you
 7. Sets in pieces: add a set you own without knowing where its pieces are. They count as "not located" until you log them, without counting twice, and you choose which set gets found pieces first (done in the web app).
 8. Moving and quick adding: move part of a count between bins or in and out of a complete set, add one part after another in the same bin, and use element numbers, which also give the color (done in the web app).
 9. Build lists: parts to build with or wish for, from a set, picked one by one, or from a CSV parts file; shows what's in bins, not located, inside complete sets, and to buy (done in the web app).
+10. Add many pieces at once from a CSV file, or from a photo that Claude turned into a list, with every row checked first and a way to undo a whole upload (done in the web app; reading photos is being tested).
 
 ## Data
 

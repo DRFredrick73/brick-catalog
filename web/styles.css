@@ -352,3 +352,18 @@ ol.list { padding: 0; margin: 0; list-style: none; }
 .plain-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
 .plain-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .added { margin: 0; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+
+/* Adding many pieces at once */
+.steps { margin: 6px 0 0; padding-left: 22px; display: grid; gap: 8px; }
+#up-form summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+.up-rows { max-height: 46vh; overflow: auto; }
+.up-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 76px 44px; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.up-row .thumb { width: 52px; height: 52px; }
+.up-row .name { font-weight: 600; }
+.up-row input { text-align: right; }
+.up-row button { padding: 0; display: grid; place-items: center; }
+.up-issue { grid-column: 2 / -1; }
+.up-issue:empty { display: none; }
+@media (max-width: 480px) { .up-row { grid-template-columns: auto minmax(0, 1fr) 60px 44px; gap: 6px 8px; } .up-row .thumb { width: 44px; height: 44px; } .up-issue { grid-column: 1 / -1; } }
+.up-bad { color: light-dark(#C8102E, #FF7A7A); font-weight: 600; }
+.up-check { color: var(--orange); }

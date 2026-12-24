@@ -33,7 +33,7 @@ var Store = (function () {
   var data = empty();
 
   function empty() {
-    return { version: 1, holdings: [], locations: [], sets: [], needs: [], lists: [], listSets: [], wants: [] };
+    return { version: 1, holdings: [], locations: [], sets: [], needs: [], lists: [], listSets: [], wants: [], uploads: [] };
   }
 
   function uid() {
@@ -166,6 +166,11 @@ var Store = (function () {
         quantity: Math.max(0, parseInt(w.quantity, 10) || 0)
       });
     });
+    // Pieces added many at once: what went where, to be able to undo it. lines has "<how many> <entry's id>" per line.
+    out.uploads = (d.uploads || []).map(function (u) {
+      return { id: u.id || uid(), name: String(u.name || "A list"), addedAt: u.addedAt || now(), pieces: Math.max(0, parseInt(u.pieces, 10) || 0),
+        locationID: u.locationID || null, mark: String(u.mark || ""), lines: String(u.lines || "") };
+    });
     return out;
   }
 
@@ -252,6 +257,46 @@ var Store = (function () {
     if (!same.imageURL) same.imageURL = probe.imageURL;
     if (probe.notes && same.notes.indexOf(probe.notes) < 0) same.notes = same.notes ? same.notes + "\n" + probe.notes : probe.notes;
     return same;
+  }
+
+  // Adds many parts to one bin at once. fields: { name, mark } (mark tells whether the same list was added before).
+  // Returns { upload, filled }; filled is how many were pieces that sets in pieces were missing.
+  var UPLOADS_KEPT = 30;
+  function addUpload(fields, rows, locationID) {
+    var total = function () { counted = null; return entries().reduce(function (n, h) { return n + h.quantity; }, 0); };
+    var before = total(), went = {}, pieces = 0;
+    rows.forEach(function (r) {
+      if (!(r.quantity > 0)) return;
+      var probe = normalize({ holdings: [Object.assign(partFields(r), { quantity: r.quantity, source: "loose", locationID: locationID, addedAt: now() })] }).holdings[0];
+      var id = (put(probe) || probe).id;
+      went[id] = (went[id] || 0) + r.quantity;
+      pieces += r.quantity;
+    });
+    var u = normalize({ uploads: [Object.assign({}, fields, { locationID: locationID, pieces: pieces,
+      lines: Object.keys(went).map(function (id) { return went[id] + " " + id; }).join("\n") })] }).uploads[0];
+    data.uploads = uploads().slice(0, UPLOADS_KEPT - 1).concat(u);
+    var filled = pieces - (total() - before);
+    save();
+    return { upload: u, filled: filled };
+  }
+  // The latest first.
+  function uploads() { return data.uploads.slice().sort(function (a, b) { return a.addedAt < b.addedAt ? 1 : -1; }); }
+  // Takes an upload's pieces out again. Ones that were moved into another entry since can't be told apart, so they
+  // stay. Returns { taken, left }, or null if it was undone already.
+  function undoUpload(id) {
+    var u = data.uploads.find(function (x) { return x.id === id; }), taken = 0;
+    if (!u) return null;
+    u.lines.split("\n").forEach(function (l) {
+      var n = parseInt(l, 10) || 0, h = data.holdings.find(function (x) { return x.id === l.slice(l.indexOf(" ") + 1); });
+      if (!h) return;
+      n = Math.min(n, h.quantity);
+      h.quantity -= n;
+      taken += n;
+      if (!h.quantity) data.holdings = data.holdings.filter(function (x) { return x !== h; });
+    });
+    data.uploads = data.uploads.filter(function (x) { return x !== u; });
+    save();
+    return { taken: taken, left: u.pieces - taken };
   }
 
   // Which entries count as the same part: same number and color.
@@ -1069,7 +1114,7 @@ var Store = (function () {
     get data() { return data; },
     load: load, onChange: function (f) { listeners.push(f); },
     addHolding: addHolding, updateHolding: updateHolding, movePieces: movePieces, deleteHolding: deleteHolding,
-    addLoose: addLoose, groupKey: groupKey, placeOf: placeOf, tagOf: tagOf,
+    addLoose: addLoose, addUpload: addUpload, uploads: uploads, undoUpload: undoUpload, groupKey: groupKey, placeOf: placeOf, tagOf: tagOf,
     entries: entries, piecedSets: piecedSets, setLines: setLines, setSummary: setSummary, linesFor: linesFor, possibleFor: possibleFor,
     gaps: gaps, markGone: markGone, setLost: setLost, acceptPart: acceptPart, moveSet: moveSet, putRest: putRest, changeCopies: changeCopies,
     addLocation: addLocation, updateLocation: updateLocation, deleteLocation: deleteLocation, location: location,

@@ -8,7 +8,7 @@
 // presence/<uid> holds when a person last used the app. Only the app's owner can read it: the first
 // address in the rules. The app isn't told who that is; it asks for the list and is refused, or not.
 //
-// How parts are stored: every record (part entry, location, set, part a set needs, build list, set in a list, part a list needs) is one item in the map "r" of one of
+// How parts are stored: every record (part entry, location, set, part a set needs, build list, set in a list, part a list needs, upload) is one item in the map "r" of one of
 // SHARDS documents, catalog/<id>/shards/00 to 63, picked by the record's id. Opening the app then
 // reads at most 64 documents however many parts there are (the free plan counts documents).
 //
@@ -26,7 +26,7 @@ var Cloud = (function () {
   var SHARDS = 64;
   var COUNTS = { quantity: true, copies: true, lost: true };
   // A page still open on an older version ignores kinds it doesn't know, and leaves them alone.
-  var KINDS = { h: "holdings", l: "locations", s: "sets", n: "needs", b: "lists", c: "listSets", w: "wants" };
+  var KINDS = { h: "holdings", l: "locations", s: "sets", n: "needs", b: "lists", c: "listSets", w: "wants", u: "uploads" };
   var SDK = ["vendor/firebase-app-compat.js", "vendor/firebase-auth-compat.js", "vendor/firebase-firestore-compat.js"];
 
   var config = typeof FIREBASE_CONFIG === "undefined" ? null : FIREBASE_CONFIG;

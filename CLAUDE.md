@@ -32,6 +32,8 @@ Milestones are listed in README.md.
 - To count or list what's owned, use `Store.entries()`, not `Store.data.holdings`: it includes the "not located" pieces.
 - "Not located" (owned, nobody knows where) isn't "No bin yet" (logged, without a bin).
 - Adding or moving parts to a bin that already has that part and color adds to that entry (`Store.addLoose`, `Store.movePieces`).
+- "Add many…" (a file, or a list pasted from Claude after it looked at a photo) shows every row to check before adding (`reviewUpload` in `app.js`). A row with a mistake is never added until it's fixed. The instructions for Claude are `PHOTO_PROMPT`; its Name column is compared with what the part number really is.
+  Each upload is remembered in `uploads` (which entries got how many), only so it can be undone (`Store.undoUpload`); the last 30 are kept.
 - "Save and add another" keeps the bin the owner chose; a fresh Add part starts with none.
 
 ## Sharing (Google sign-in, Firebase)
@@ -45,7 +47,7 @@ Milestones are listed in README.md.
 
 ## Before pushing web changes
 - Run the end-to-end test: `NODE_PATH=$(npm root -g) node web/test/e2e.js <screenshot folder>`. Every line must be `ok:`.
-  Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?", `web/test/pieces.js` sets in pieces, `web/test/moving.js` moving pieces, adding one part after another, and element numbers, and `web/test/lists.js` build lists. All are independent, so run them at the same time.
+  Also run `web/test/search.js` the same way (Add part: search and color grid). `web/test/build.js` covers "Can I build it?", `web/test/pieces.js` sets in pieces, `web/test/moving.js` moving pieces, adding one part after another, and element numbers, `web/test/lists.js` build lists, and `web/test/uploads.js` adding many pieces at once. All are independent, so run them at the same time.
   It mocks Rebrickable (the API host isn't reachable from cloud sessions), so real API behavior is confirmed by the owner.
 - After changing `store.js`, `cloud.js` or `firestore.rules`, also run `web/test/cloud.js` and `web/test/collections.js` (the command is at the top of `cloud.js`). They use Firebase's local emulators, so real Google sign-in is confirmed by the owner.
 - `web/test/update.js` checks that a published update arrives with an ordinary refresh. Run it after changing `index.html`'s scripts or `.github/build-site.sh`, which puts the version in their addresses.
