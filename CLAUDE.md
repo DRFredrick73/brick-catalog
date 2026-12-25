@@ -1,5 +1,10 @@
 # Working notes for Claude
 
+More than one person works on this, each with their own Claude. Before changing anything, read "Start here" in `README.md` and the newest entries in `CHANGELOG.md`.
+
+## Change log (required)
+Every change gets a detailed entry at the top of `CHANGELOG.md`, in the same commit or pull request: who, what, why, files, tests, and anything others must do. The template is at the top of that file. Never drop someone else's entry when merging. Keep `README.md` and this file up to date with the change too.
+
 ## Project
 Brick Catalog: a family LEGO collection catalog. Two versions:
 - `web/`: the main app for now. Plain HTML/JS/CSS, no build step, no modules (it must also work opened from disk).
@@ -16,7 +21,8 @@ Milestones are listed in README.md.
 ## How the owner works
 - Sessions of about 1 hour.
 - The owner tests on the live Pages site, on Windows (and iPad Safari).
-- **Push tested changes straight to `main`**: no feature branches and no asking before merging. Pushing to `main` publishes the site.
+- **Dan's sessions push tested changes straight to `main`**: no feature branches and no asking before merging. Pushing to `main` publishes the site. Pull first: a collaborator's work may have been merged.
+- **Anyone else's sessions work on a branch and open a pull request** for Dan to merge, and never push to `main`. If you can't tell whose session this is, ask.
 - Explain things in plain language; the owner isn't a developer.
 - The owner organizes the bins themselves. Never suggest or pick a location automatically (not by Rebrickable theme or anything else); bins have a name and the owner's own "what goes in it" text.
 
@@ -48,6 +54,7 @@ Milestones are listed in README.md.
 - `Store.normalize` also runs on shared data, so new record fields need a default there. Someone may still have the older version open.
 
 ## Before pushing web changes
+- Add the `CHANGELOG.md` entry.
 - Run the end-to-end test: `NODE_PATH=$(npm root -g) node web/test/e2e.js <screenshot folder>`. Every line must be `ok:`.
   Also run `web/test/search.js` the same way (the Add part form). `web/test/build.js` covers "Can I build it?", `web/test/pieces.js` sets in pieces, `web/test/moving.js` moving pieces, `web/test/lists.js` build lists, and `web/test/uploads.js` adding many pieces at once. All are independent, so run them at the same time.
   It mocks Rebrickable (the API host isn't reachable from cloud sessions), so real API behavior is confirmed by the owner.
